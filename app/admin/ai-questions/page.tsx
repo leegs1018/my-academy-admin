@@ -884,6 +884,8 @@ function AiQuestionsContent() {
   const [pdfLoading, setPdfLoading] = useState<false | '문제' | '답안'>(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'done' | 'error'>('idle');
   const [saveErrorMsg, setSaveErrorMsg] = useState('');
+  // 지문별로 서버에 임시 백업된 원본 문제들의 id 목록 — 이력 저장이 끝나면 비워서 백업을 정리한다.
+  const [inputDraftIds, setInputDraftIds] = useState<string[]>([]);
   const msgIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // ── 모의고사 탭 state ──
@@ -912,10 +914,22 @@ function AiQuestionsContent() {
   const [mockPdfSortedQuestions, setMockPdfSortedQuestions] = useState<ExamQuestion[]>([]);
   const [mockPdfLoading, setMockPdfLoading] = useState<false | '문제' | '답안'>(false);
   const [mockAutoSaveStatus, setMockAutoSaveStatus] = useState<'idle' | 'saving' | 'done' | 'error'>('idle');
+  const [mockSaveErrorMsg, setMockSaveErrorMsg] = useState('');
+  // 지문별로 서버에 임시 백업된 원본 문제들의 id 목록 — 이력 저장이 끝나면 비워서 백업을 정리한다.
+  const [mockDraftIds, setMockDraftIds] = useState<string[]>([]);
 
   const [historyList, setHistoryList] = useState<UnifiedExamHistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
+
+  // 생성은 됐지만 이력 저장까지 끝나지 못하고 서버에 남아있는 임시 백업(복구 가능 목록)
+  interface RecoverableDraft {
+    id: string; source: 'input' | 'mock';
+    mock_meta: { year: string; grade: string; institution: string; numbers: string[] } | null;
+    question_types: string[]; difficulty: string | null; question_count: number; created_at: string;
+  }
+  const [recoverableDrafts, setRecoverableDrafts] = useState<RecoverableDraft[]>([]);
+  const [recoveringId, setRecoveringId] = useState<string | null>(null);
 
   const [userId, setUserId] = useState('');
   const [aiPrice, setAiPrice] = useState<number | null>(null);
@@ -1048,8 +1062,103 @@ function AiQuestionsContent() {
     setPassageModal({ title: label, text, loading: false });
   }, []);
 
+  // 생성은 됐지만 저장되지 못하고 남은 백업을 조회 — "다시 저장"으로 AI 재호출 없이 복구 가능.
+  const fetchRecoverableDrafts = useCallback(async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch('/api/generation-drafts', { headers: { Authorization: `Bearer ${session.access_token}` } });
+      const json = await res.json() as { drafts?: RecoverableDraft[] };
+      if (res.ok) setRecoverableDrafts(json.drafts ?? []);
+    } catch { /* 복구 목록은 조회 실패해도 이력 조회 자체에는 영향 없음 */ }
+  }, []);
+
+  const dismissRecoverableDraft = useCallback(async (id: string) => {
+    if (!confirm('이 미저장 문제를 삭제할까요? 삭제하면 복구할 수 없습니다.')) return;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      await fetch(`/api/generation-drafts?id=${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${session.access_token}` } });
+      setRecoverableDrafts(prev => prev.filter(d => d.id !== id));
+    } catch { /* ignore */ }
+  }, []);
+
+  const recoverDraft = useCallback(async (draftMeta: RecoverableDraft) => {
+    setRecoveringId(draftMeta.id);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { alert('로그인이 필요합니다.'); return; }
+
+      const detailRes = await fetch('/api/generation-drafts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ id: draftMeta.id }),
+      });
+      const detailJson = await detailRes.json() as {
+        draft?: { id: string; source: 'input' | 'mock'; passages: string[] | null; mock_meta: { year: string; grade: string; institution: string; numbers: string[] } | null; questions: ExamQuestion[]; question_types: string[]; difficulty: string | null };
+        error?: string;
+      };
+      if (!detailRes.ok || !detailJson.draft) { alert(detailJson.error || '백업을 불러오지 못했습니다.'); return; }
+      const draft = detailJson.draft;
+      const qs = draft.questions;
+
+      const urlRes = await fetch('/api/storage/get-upload-urls', { method: 'POST', headers: { Authorization: `Bearer ${session.access_token}` } });
+      const urlData = await urlRes.json() as { question: { path: string; signedUrl: string; token: string }; answer: { path: string; signedUrl: string; token: string } | null };
+      if (!urlRes.ok || !urlData?.question) { alert('업로드 URL 발급 실패'); return; }
+      const { question: qUrl, answer: aUrl } = urlData;
+
+      const passageForPdf = draft.source === 'input' ? (draft.passages?.[0] ?? '') : undefined;
+      const [qBlob, aBlob] = await Promise.all([
+        generateQuestionPdfBlob(qs, '', passageForPdf),
+        buildAnswerPdfBlob(qs, ''),
+      ]);
+      if (!qBlob) { alert('PDF 생성 실패'); return; }
+      const { error: uploadErr } = await supabase.storage.from('pdf-history').uploadToSignedUrl(qUrl.path, qUrl.token, qBlob, { contentType: 'application/pdf' });
+      if (uploadErr) { alert(`PDF 업로드 실패: ${uploadErr.message}`); return; }
+      if (aUrl && aBlob) await supabase.storage.from('pdf-history').uploadToSignedUrl(aUrl.path, aUrl.token, aBlob, { contentType: 'application/pdf' });
+
+      if (draft.source === 'mock' && draft.mock_meta) {
+        const meta = draft.mock_meta;
+        const res = await fetch('/api/save-mock-exam-question-history', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+          body: JSON.stringify({
+            questionPdfPath: qUrl.path, answerPdfPath: aUrl?.path ?? null,
+            year: parseInt(meta.year), grade: meta.grade, institution: meta.institution,
+            questionNumbers: meta.numbers.map(n => parseInt(n)),
+            questionTypes: draft.question_types, difficulty: draft.difficulty, draftIds: [draft.id],
+          }),
+        });
+        if (!res.ok) { const j = await res.json().catch(() => ({})) as { error?: string }; alert(j.error || '저장 실패'); return; }
+      } else {
+        const passages = draft.passages ?? [];
+        const res = await fetch('/api/save-exam-history', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+          body: JSON.stringify({
+            questionPdfPath: qUrl.path, answerPdfPath: aUrl?.path ?? null,
+            title: null,
+            passageExcerpt: (passages[0] ?? '').slice(0, 150),
+            passageFull: passages.length > 1 ? JSON.stringify(passages) : (passages[0] ?? ''),
+            questionTypes: draft.question_types, difficulty: draft.difficulty, draftIds: [draft.id],
+          }),
+        });
+        if (!res.ok) { const j = await res.json().catch(() => ({})) as { error?: string }; alert(j.error || '저장 실패'); return; }
+      }
+
+      alert('✅ 저장 완료! 생성 이력에서 확인하실 수 있습니다.');
+      setRecoverableDrafts(prev => prev.filter(d => d.id !== draftMeta.id));
+      fetchHistory();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : '복구 중 오류가 발생했습니다.');
+    } finally {
+      setRecoveringId(null);
+    }
+  }, [fetchHistory]);
+
   useEffect(() => {
-    if (activeMainTab === 'history') fetchHistory();
+    if (activeMainTab === 'history') { fetchHistory(); fetchRecoverableDrafts(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeMainTab]);
 
   // ── 모의고사 cascade useEffects (학년 → 년도 → 시험명) ──
@@ -1290,26 +1399,48 @@ function AiQuestionsContent() {
     return arr;
   };
 
-  const autoSaveMockExamHistory = async (qs: ExamQuestion[], sess: typeof mockSession) => {
+  const autoSaveMockExamHistory = async (qs: ExamQuestion[], sess: typeof mockSession, draftIds: string[], attempt = 1): Promise<void> => {
     if (!sess || qs.length === 0 || mockSortedSelectedNumbers.length === 0) return;
     // 여러 시험을 섞어 선택했을 수 있으므로, 저장 이력의 대표 시험 정보는 선택된 항목 중
     // 첫 번째 것의 시험 정보를 사용한다 (문항별 상세 시험 정보는 questionNumbers에 담긴 순서로 유추 가능).
     const { year: repYear, grade: repGrade, institution: repInstitution } = parseMockKey(mockSortedSelectedNumbers[0]);
     setMockAutoSaveStatus('saving');
+    setMockSaveErrorMsg('');
+    // 일시적 오류(네트워크 끊김 등)는 사용자가 알아채기 전에 자동으로 한 번 더 재시도한다.
+    // 그래도 실패하면 에러 UI(수동 재시도 버튼)를 보여준다.
+    const fail = async (msg: string) => {
+      if (attempt < 2) {
+        await new Promise(r => setTimeout(r, 1500));
+        return autoSaveMockExamHistory(qs, sess, draftIds, attempt + 1);
+      }
+      setMockAutoSaveStatus('error');
+      setMockSaveErrorMsg(msg);
+    };
     try {
       const urlRes = await fetch('/api/storage/get-upload-urls', { method: 'POST', headers: { Authorization: `Bearer ${sess.access_token}` } });
-      if (!urlRes.ok) throw new Error('URL 생성 실패');
-      const { question: qUrl, answer: aUrl } = await urlRes.json() as {
-        question: { path: string; signedUrl: string; token: string };
-        answer: { path: string; signedUrl: string; token: string } | null;
-      };
+      let urlData: { question: { path: string; signedUrl: string; token: string }; answer: { path: string; signedUrl: string; token: string } | null } | null = null;
+      try {
+        urlData = JSON.parse(await urlRes.text());
+      } catch {
+        return fail(`URL 발급 응답 오류 (${urlRes.status})`);
+      }
+      if (!urlRes.ok || !urlData?.question) {
+        return fail('업로드 URL 발급 실패');
+      }
+      const { question: qUrl, answer: aUrl } = urlData;
+
       const [qBlob, aBlob] = await Promise.all([
         generateQuestionPdfBlob(qs, mockPdfTitle.trim()),
         buildAnswerPdfBlob(qs, mockPdfTitle.trim()),
       ]);
-      if (!qBlob) throw new Error('PDF 생성 실패');
-      await supabase.storage.from('pdf-history').uploadToSignedUrl(qUrl.path, qUrl.token, qBlob, { contentType: 'application/pdf' });
+      if (!qBlob) return fail('PDF 생성 실패');
+
+      const { error: uploadErr } = await supabase.storage
+        .from('pdf-history')
+        .uploadToSignedUrl(qUrl.path, qUrl.token, qBlob, { contentType: 'application/pdf' });
+      if (uploadErr) return fail(`PDF 업로드 실패: ${uploadErr.message}`);
       if (aUrl && aBlob) await supabase.storage.from('pdf-history').uploadToSignedUrl(aUrl.path, aUrl.token, aBlob, { contentType: 'application/pdf' });
+
       const difficultyLabel = [...new Set(validConfigs.map(c => c.difficulty))].join(',');
       const res = await fetch('/api/save-mock-exam-question-history', {
         method: 'POST',
@@ -1323,17 +1454,22 @@ function AiQuestionsContent() {
           questionNumbers: mockSortedSelectedNumbers.map(k => parseInt(parseMockKey(k).num)),
           questionTypes: [...new Set(qs.map(q => q.type))],
           difficulty: difficultyLabel,
+          draftIds,
         }),
       });
+      let saveJson: { success?: boolean; error?: string; id?: string } = {};
+      try { saveJson = await res.json(); } catch { /* non-JSON response */ }
       if (res.ok) {
-        const saveJson = await res.json().catch(() => ({})) as { id?: string };
         setMockAutoSaveStatus('done');
         if (saveJson.id) setMockRatingHistoryId(saveJson.id);
         setMockQuestionRatings({});
+        setMockDraftIds([]);
       } else {
-        setMockAutoSaveStatus('error');
+        return fail(saveJson.error || `저장 실패 (${res.status})`);
       }
-    } catch { setMockAutoSaveStatus('error'); }
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : '네트워크 오류');
+    }
   };
 
   const handleMockGenerate = async () => {
@@ -1346,6 +1482,8 @@ function AiQuestionsContent() {
     setMockProgress(`0/${validKeys.length}개 지문 생성 중...`);
     mockGenProgress.start(validKeys.length);
     const questionSlots = new Array<ExamQuestion[]>(validKeys.length).fill([]);
+    const shortfallMsgs: string[] = [];
+    const draftIds: string[] = [];
     const settled = await Promise.allSettled(
       validKeys.map(async (key, i) => {
         const text = mockPassageMap[key];
@@ -1355,10 +1493,16 @@ function AiQuestionsContent() {
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mockSession.access_token}` },
           body: JSON.stringify({ text, typeConfigs: validConfigs.map(c => ({ type: c.type, difficulty: c.difficulty, count: c.count })), feature_key: 'mock_exam_question_per_type', mockMeta: { year, grade, institution, numbers: [num] }, academy_id: mockSession.user.id }),
         });
-        const json = await res.json() as { questions?: ExamQuestion[]; error?: string; required?: number; balance?: number };
+        const json = await res.json() as { questions?: ExamQuestion[]; error?: string; required?: number; balance?: number; shortfalls?: { type: string; label: string; requested: number; generated: number }[]; draftId?: string | null };
         if (json.error === 'INSUFFICIENT_CON') { setConModal({ required: json.required ?? 0, balance: json.balance ?? 0 }); throw new Error('INSUFFICIENT_CON'); }
         if (!res.ok) throw new Error(json.error || '생성 실패');
         questionSlots[i] = (json.questions ?? []).map(q => ({ ...q, _passageText: text, _passageNumber: i + 1, _examLabel: `${mockExamLabel(year, institution)} ${num}번` }));
+        if (json.draftId) draftIds.push(json.draftId);
+        if (json.shortfalls && json.shortfalls.length > 0) {
+          for (const s of json.shortfalls) {
+            shortfallMsgs.push(`${num}번 지문 · ${s.label} ${s.requested - s.generated}개 생성 실패 (CON 환불됨)`);
+          }
+        }
         completedCount++;
         setMockProgress(`${completedCount}/${validKeys.length}개 지문 생성 완료...`);
         mockGenProgress.complete();
@@ -1375,12 +1519,18 @@ function AiQuestionsContent() {
     }
     const allQuestions = questionSlots.flat();
     setMockQuestions(allQuestions);
-    setMockProgress(`${allQuestions.length}개 문제 생성 완료`);
+    if (shortfallMsgs.length > 0) {
+      setMockProgress(`${allQuestions.length}개 문제 생성 완료 (⚠️ 일부 생성 실패 ${shortfallMsgs.length}건 — CON 환불됨)`);
+      alert(`일부 문제가 생성되지 않았습니다 (실패한 만큼 CON은 자동 환불되었습니다):\n\n${shortfallMsgs.join('\n')}\n\n해당 지문/유형만 다시 생성해주세요.`);
+    } else {
+      setMockProgress(`${allQuestions.length}개 문제 생성 완료`);
+    }
     mockGenProgress.finish();
     setMockGenerating(false);
     trackEvent('generation_completed', { page: 'ai-questions', mode: 'mock', count: allQuestions.length, durationMs: Date.now() - genStartedAt });
     notifyConBalanceChanged();
-    setTimeout(() => autoSaveMockExamHistory(allQuestions, mockSession), 1000);
+    setMockDraftIds(draftIds);
+    setTimeout(() => autoSaveMockExamHistory(allQuestions, mockSession, draftIds), 1000);
   };
 
   const handleMockDownloadQuestion = async () => {
@@ -1441,12 +1591,22 @@ function AiQuestionsContent() {
   };
 
   // ── 자동 저장 ──
-  const autoSaveExam = useCallback(async (qs: ExamQuestion[], text: string, types: string[], titleSnapshot: string, allPassages: string[], difficultyLevel: string) => {
+  const autoSaveExam = useCallback(async (qs: ExamQuestion[], text: string, types: string[], titleSnapshot: string, allPassages: string[], difficultyLevel: string, draftIds: string[], attempt = 1): Promise<void> => {
     const originalPassage = allPassages[0] ?? text;
     setSaveStatus('saving');
+    setSaveErrorMsg('');
+    // 일시적 오류(네트워크 끊김 등)는 사용자가 알아채기 전에 자동으로 한 번 더 재시도한다.
+    const fail = async (msg: string) => {
+      if (attempt < 2) {
+        await new Promise(r => setTimeout(r, 1500));
+        return autoSaveExam(qs, text, types, titleSnapshot, allPassages, difficultyLevel, draftIds, attempt + 1);
+      }
+      setSaveStatus('error');
+      setSaveErrorMsg(msg);
+    };
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) { setSaveStatus('error'); setSaveErrorMsg('로그인 세션 없음'); return; }
+      if (!session) return fail('로그인 세션 없음');
 
       // 1. 서버에서 서명된 업로드 URL 발급
       const urlRes = await fetch('/api/storage/get-upload-urls', {
@@ -1458,14 +1618,10 @@ function AiQuestionsContent() {
         const rawText = await urlRes.text();
         urlData = JSON.parse(rawText);
       } catch {
-        setSaveStatus('error');
-        setSaveErrorMsg(`URL 발급 응답 오류 (${urlRes.status}) — 잠시 후 재시도`);
-        return;
+        return fail(`URL 발급 응답 오류 (${urlRes.status})`);
       }
       if (!urlRes.ok || !urlData?.question) {
-        setSaveStatus('error');
-        setSaveErrorMsg('업로드 URL 발급 실패');
-        return;
+        return fail('업로드 URL 발급 실패');
       }
       const { question: qUrl, answer: aUrl } = urlData;
 
@@ -1474,13 +1630,13 @@ function AiQuestionsContent() {
         generateQuestionPdfBlob(qs, titleSnapshot.trim(), originalPassage),
         buildAnswerPdfBlob(qs, titleSnapshot.trim()),
       ]);
-      if (!questionBlob) { setSaveStatus('error'); setSaveErrorMsg('PDF 생성 실패'); return; }
+      if (!questionBlob) return fail('PDF 생성 실패');
 
       // 3. 클라이언트에서 Supabase 스토리지에 직접 업로드
       const { error: uploadErr } = await supabase.storage
         .from('pdf-history')
         .uploadToSignedUrl(qUrl.path, qUrl.token, questionBlob, { contentType: 'application/pdf' });
-      if (uploadErr) { setSaveStatus('error'); setSaveErrorMsg(`PDF 업로드 실패: ${uploadErr.message}`); return; }
+      if (uploadErr) return fail(`PDF 업로드 실패: ${uploadErr.message}`);
       if (aUrl && answerBlob) {
         await supabase.storage.from('pdf-history').uploadToSignedUrl(aUrl.path, aUrl.token, answerBlob, { contentType: 'application/pdf' });
       }
@@ -1497,6 +1653,7 @@ function AiQuestionsContent() {
           passageFull: allPassages.length > 1 ? JSON.stringify(allPassages) : (allPassages[0] ?? text),
           questionTypes: types,
           difficulty: difficultyLevel,
+          draftIds,
         }),
       });
       let json: { success?: boolean; error?: string; id?: string } = {};
@@ -1505,10 +1662,12 @@ function AiQuestionsContent() {
         setSaveStatus('done');
         if (json.id) setRatingHistoryId(json.id);
         setQuestionRatings({});
-      } else { setSaveStatus('error'); setSaveErrorMsg(json.error || `저장 실패 (${res.status})`); }
+        setInputDraftIds([]);
+      } else {
+        return fail(json.error || `저장 실패 (${res.status})`);
+      }
     } catch (e) {
-      setSaveStatus('error');
-      setSaveErrorMsg(e instanceof Error ? e.message : '네트워크 오류');
+      return fail(e instanceof Error ? e.message : '네트워크 오류');
     }
   }, []);
 
@@ -1606,7 +1765,7 @@ function AiQuestionsContent() {
             academy_id: userId || undefined,
           }),
         });
-        const json = await res.json() as { questions?: ExamQuestion[]; error?: string; required?: number; balance?: number; success?: boolean };
+        const json = await res.json() as { questions?: ExamQuestion[]; error?: string; required?: number; balance?: number; success?: boolean; shortfalls?: { type: string; label: string; requested: number; generated: number }[] };
 
         if (!res.ok || !json.success) {
           if (json.error === 'INSUFFICIENT_CON') {
@@ -1621,7 +1780,10 @@ function AiQuestionsContent() {
         }
 
         await autoSaveBulkExam(text, json.questions ?? [], bulkTitles[idx]);
-        progress[idx] = { status: 'success', message: '저장 완료' };
+        const shortfallNote = json.shortfalls && json.shortfalls.length > 0
+          ? ` (⚠️ ${json.shortfalls.map(s => `${s.label} ${s.requested - s.generated}개 실패·환불됨`).join(', ')})`
+          : '';
+        progress[idx] = { status: 'success', message: `저장 완료${shortfallNote}` };
         setBulkProgress([...progress]);
       } catch {
         progress[idx] = { status: 'error', message: '오류 발생' };
@@ -1659,6 +1821,8 @@ function AiQuestionsContent() {
     try {
       const questionSlots = new Array<ExamQuestion[]>(allPassageTexts.length).fill([]);
       let completedCount = 0;
+      const shortfallMsgs: string[] = [];
+      const draftIds: string[] = [];
       if (allPassageTexts.length > 1) setLoadingMsg(`0/${allPassageTexts.length}개 지문 생성 중...`);
       const settled = await Promise.allSettled(
         allPassageTexts.map(async (passageText, pi) => {
@@ -1671,10 +1835,16 @@ function AiQuestionsContent() {
               academy_id: userId || undefined,
             }),
           });
-          const json = await res.json() as { questions?: ExamQuestion[]; error?: string; required?: number; balance?: number };
+          const json = await res.json() as { questions?: ExamQuestion[]; error?: string; required?: number; balance?: number; shortfalls?: { type: string; label: string; requested: number; generated: number }[]; draftId?: string | null };
           if (json.error === 'INSUFFICIENT_CON') { setConModal({ required: json.required ?? 0, balance: json.balance ?? 0 }); throw new Error('INSUFFICIENT_CON'); }
           if (!res.ok) throw new Error(json.error || '오류가 발생했습니다.');
           questionSlots[pi] = (json.questions ?? []).map(q => ({ ...q, _passageText: passageText, _passageNumber: pi + 1 }));
+          if (json.draftId) draftIds.push(json.draftId);
+          if (json.shortfalls && json.shortfalls.length > 0) {
+            for (const s of json.shortfalls) {
+              shortfallMsgs.push(`${pi + 1}번째 지문 · ${s.label} ${s.requested - s.generated}개 생성 실패 (CON 환불됨)`);
+            }
+          }
           completedCount++;
           genProgress.complete();
           if (allPassageTexts.length > 1) setLoadingMsg(`${completedCount}/${allPassageTexts.length}개 지문 생성 완료...`);
@@ -1694,11 +1864,15 @@ function AiQuestionsContent() {
       genProgress.finish();
       trackEvent('generation_completed', { page: 'ai-questions', mode: 'input', count: allQuestions.length, durationMs: Date.now() - genStartedAt });
       notifyConBalanceChanged();
+      if (shortfallMsgs.length > 0) {
+        alert(`일부 문제가 생성되지 않았습니다 (실패한 만큼 CON은 자동 환불되었습니다):\n\n${shortfallMsgs.join('\n')}\n\n해당 지문/유형만 다시 생성해주세요.`);
+      }
 
       const typesArr = validConfigs.map(c => c.type);
       const diffLabel = validConfigs.map(c => c.difficulty).join(',');
       const titleSnapshot = pdfTitle;
-      setTimeout(() => autoSaveExam(allQuestions, allPassageTexts[0], typesArr, titleSnapshot, allPassageTexts, diffLabel), 800);
+      setInputDraftIds(draftIds);
+      setTimeout(() => autoSaveExam(allQuestions, allPassageTexts[0], typesArr, titleSnapshot, allPassageTexts, diffLabel, draftIds), 800);
     } catch (e) {
       const msg = e instanceof Error ? e.message : '오류가 발생했습니다.';
       setError(msg);
@@ -2113,13 +2287,30 @@ function AiQuestionsContent() {
           {questions && questions.length > 0 && (
             <div className="space-y-6">
               {/* 저장 상태 */}
-              <div className={`rounded-xl px-4 py-3 text-sm font-bold flex items-center gap-2
+              <div className={`rounded-xl px-4 py-3 text-sm font-bold flex items-center gap-2 flex-wrap
                 ${saveStatus === 'done' ? 'bg-green-50 text-green-700' :
                   saveStatus === 'saving' ? 'bg-blue-50 text-blue-700' :
                   saveStatus === 'error' ? 'bg-red-50 text-red-600' : 'hidden'}`}>
                 {saveStatus === 'done' && '✅ 이력에 자동 저장되었습니다.'}
-                {saveStatus === 'saving' && '💾 저장 중...'}
-                {saveStatus === 'error' && `❌ 저장 실패: ${saveErrorMsg}`}
+                {saveStatus === 'saving' && '💾 저장 중... (문제가 많으면 시간이 걸릴 수 있어요. 창을 닫지 말아주세요)'}
+                {saveStatus === 'error' && (
+                  <>
+                    <span>❌ 저장 실패: {saveErrorMsg} — 위 문제는 그대로 남아있습니다 (CON 재차감 없음).</span>
+                    <button
+                      onClick={() => {
+                        const allPassages = [...new Set(
+                          [...questions].sort((a, b) => (a._passageNumber ?? 0) - (b._passageNumber ?? 0)).map(q => q._passageText ?? '')
+                        )].filter(Boolean);
+                        const typesArr = [...new Set(questions.map(q => q.type))];
+                        const diffLabel = validConfigs.map(c => c.difficulty).join(',');
+                        autoSaveExam(questions, allPassages[0] ?? originalPassageText, typesArr, pdfTitle, allPassages.length > 0 ? allPassages : [originalPassageText], diffLabel, inputDraftIds);
+                      }}
+                      className="px-3 py-1 text-xs font-black bg-red-600 hover:bg-red-700 text-white rounded-lg transition-all"
+                    >
+                      🔄 다시 저장
+                    </button>
+                  </>
+                )}
               </div>
 
               {/* 문제 카드 */}
@@ -2831,8 +3022,20 @@ function AiQuestionsContent() {
             {mockProgress && (
               <p className={`text-sm font-bold mt-2 text-center ${mockGenerating ? 'text-indigo-500 animate-pulse' : 'text-gray-500'}`}>{mockProgress}</p>
             )}
-            {mockAutoSaveStatus === 'saving' && <p className="text-xs text-center text-indigo-400 mt-2 animate-pulse">이력 저장 중...</p>}
+            {mockAutoSaveStatus === 'saving' && <p className="text-xs text-center text-indigo-400 mt-2 animate-pulse">이력 저장 중... (문제가 많으면 PDF 생성에 시간이 걸릴 수 있어요. 창을 닫지 말고 기다려주세요)</p>}
             {mockAutoSaveStatus === 'done' && <p className="text-xs text-center text-green-600 mt-2">✅ 이력 저장 완료</p>}
+            {mockAutoSaveStatus === 'error' && (
+              <div className="mt-2 bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-center">
+                <p className="text-xs font-bold text-red-600">❌ 이력 저장 실패: {mockSaveErrorMsg || '알 수 없는 오류'}</p>
+                <p className="text-[11px] text-red-400 mt-0.5">위에 생성된 문제는 그대로 남아있습니다. 다시 저장을 눌러주세요 (CON은 이미 생성된 문제라 재차감되지 않습니다).</p>
+                <button
+                  onClick={() => autoSaveMockExamHistory(mockQuestions, mockSession, mockDraftIds)}
+                  className="mt-1.5 px-3 py-1 text-xs font-black bg-red-600 hover:bg-red-700 text-white rounded-lg transition-all"
+                >
+                  🔄 다시 저장
+                </button>
+              </div>
+            )}
           </div>
 
           {/* 생성된 문제 */}
@@ -3024,6 +3227,46 @@ function AiQuestionsContent() {
           <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-xs font-bold text-amber-700">
             생성 이력은 생성일로부터 30일 후 자동 삭제됩니다.
           </div>
+
+          {/* 복구 가능한 미저장 문제 */}
+          {recoverableDrafts.length > 0 && (
+            <div className="bg-red-50 border border-red-200 rounded-2xl p-4 space-y-3">
+              <p className="text-sm font-black text-red-700">
+                ⚠️ 생성은 됐지만 이력에 저장되지 못한 문제가 {recoverableDrafts.length}건 있습니다
+              </p>
+              <p className="text-xs font-bold text-red-500">
+                생성 도중 저장이 실패했던 결과입니다. AI를 다시 호출하지 않으니 CON 재차감 없이 그대로 저장할 수 있습니다.
+              </p>
+              <div className="space-y-2">
+                {recoverableDrafts.map(d => (
+                  <div key={d.id} className="flex items-center justify-between gap-3 bg-white border border-red-100 rounded-xl px-3 py-2">
+                    <div className="text-xs font-bold text-slate-600">
+                      <span className="font-black text-slate-800">{d.source === 'mock' ? '모의고사' : '직접입력'}</span>
+                      {' · '}{d.question_count}문제 · {d.question_types.join(', ')}
+                      {d.source === 'mock' && d.mock_meta && ` · ${d.mock_meta.year}년 ${d.mock_meta.institution} ${d.mock_meta.numbers.join('·')}번`}
+                      <span className="text-slate-400"> · {new Date(d.created_at).toLocaleString('ko-KR')}</span>
+                    </div>
+                    <div className="flex gap-2 flex-shrink-0">
+                      <button
+                        onClick={() => recoverDraft(d)}
+                        disabled={recoveringId === d.id}
+                        className="px-3 py-1.5 text-xs font-black bg-red-600 hover:bg-red-700 text-white rounded-lg transition-all disabled:opacity-50"
+                      >
+                        {recoveringId === d.id ? '저장 중...' : '💾 지금 저장'}
+                      </button>
+                      <button
+                        onClick={() => dismissRecoverableDraft(d.id)}
+                        disabled={recoveringId === d.id}
+                        className="px-3 py-1.5 text-xs font-black bg-slate-100 hover:bg-slate-200 text-slate-500 rounded-lg transition-all disabled:opacity-50"
+                      >
+                        삭제
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* 필터 */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex flex-wrap gap-3 items-end">

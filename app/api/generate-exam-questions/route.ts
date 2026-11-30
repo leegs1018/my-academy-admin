@@ -1572,6 +1572,8 @@ export async function POST(request: Request) {
     }
 
     // CON 차감 — 유형별 단가 × 문제 수 합산
+    // (일부 유형이 끝까지 생성 실패하면 아래에서 이 단가 맵으로 환불 금액을 계산한다)
+    const pricePerTypeMap: Record<string, number> = {};
     if (academy_id) {
       const isMock = examFeatureKey === 'mock_exam_question_per_type';
       const typePrefix = isMock ? 'mock_ai_type_' : 'ai_type_';
@@ -1591,7 +1593,6 @@ export async function POST(request: Request) {
       const fallbackPrice = priceMap[examFeatureKey] ?? priceMap['ai_question_per_type'] ?? await getFeaturePrice(examFeatureKey);
 
       let totalCost = 0;
-      const pricePerTypeMap: Record<string, number> = {};
       for (const c of enabledConfigs) {
         const pk = `${typePrefix}${c.type}`;
         const p = priceMap[pk] ?? fallbackPrice;
@@ -2072,6 +2073,7 @@ export async function POST(request: Request) {
     };
 
     // 유형 병렬 실행 + 유형 내 count도 병렬 실행 (순차 실행 시 타임아웃 방지)
+    const shortfalls: { type: string; label: string; requested: number; generated: number }[] = [];
     const allResults = await Promise.all(
       enabledConfigs.map(async (cfg) => {
         const count = Math.max(1, Math.min(3, cfg.count));
@@ -2081,13 +2083,61 @@ export async function POST(request: Request) {
         const passed = results.filter((q): q is ExamQuestion => q !== null);
         if (passed.length < count) {
           console.warn(`[${cfg.type}] 요청 ${count}개 중 ${passed.length}개만 생성 성공`);
+          shortfalls.push({ type: cfg.type, label: TYPE_LABELS[cfg.type] ?? cfg.type, requested: count, generated: passed.length });
         }
         return passed;
       })
     );
     const questions = allResults.flat();
 
-    return NextResponse.json({ success: true, questions });
+    // 일부 유형이 끝까지 생성 실패했다면, 생성되지 않은 개수만큼 CON을 환불한다
+    // (실패해도 요청 시점에 전체 비용이 이미 차감돼 있으므로, 못 받은 만큼 돌려줘야 함).
+    let refunded = 0;
+    if (academy_id && shortfalls.length > 0) {
+      for (const s of shortfalls) {
+        const missing = s.requested - s.generated;
+        refunded += missing * (pricePerTypeMap[s.type] ?? 0);
+      }
+      if (refunded > 0) {
+        try {
+          const dbRefund = createAdminClient();
+          await dbRefund.rpc('charge_con', {
+            p_academy_id: academy_id,
+            p_amount: refunded,
+            p_description: `${examFeatureDesc} 중 생성 실패분 환불 (${shortfalls.map(s => `${s.label} ${s.requested - s.generated}개`).join(', ')})`,
+            p_created_by: 'system',
+            p_feature_key: examFeatureKey,
+            p_is_free: true,
+          });
+        } catch (refundErr) {
+          console.error('[generate-exam-questions] 생성 실패분 환불 오류:', refundErr);
+        }
+      }
+    }
+
+    // 생성된 문제를 서버에 임시 백업해둔다 — 클라이언트가 PDF를 만들어 이력에 저장하는
+    // 다음 단계에서 실패(탭 종료·네트워크 오류 등)해도, 여기 저장된 원본으로 AI를 다시
+    // 호출하지 않고(=CON 재차감 없이) PDF 저장만 재시도할 수 있게 하기 위함이다.
+    let draftId: string | null = null;
+    if (academy_id && questions.length > 0) {
+      try {
+        const dbDraft = createAdminClient();
+        const { data: draftRow } = await dbDraft.from('generated_question_drafts').insert({
+          academy_id,
+          source: isMockFeature ? 'mock' : 'input',
+          passages: isMockFeature ? null : [text],
+          mock_meta: body.mockMeta ?? null,
+          questions,
+          question_types: [...new Set(enabledConfigs.map(c => c.type))],
+          difficulty: [...new Set(enabledConfigs.map(c => c.difficulty))].join(','),
+        }).select('id').single();
+        draftId = draftRow?.id ?? null;
+      } catch (draftErr) {
+        console.error('[generate-exam-questions] 임시 백업 저장 오류:', draftErr);
+      }
+    }
+
+    return NextResponse.json({ success: true, questions, shortfalls, refunded, draftId });
   } catch (error: unknown) {
     console.error('[generate-exam-questions] 오류:', error);
     let message = error instanceof Error ? error.message : '알 수 없는 오류가 발생했습니다.';

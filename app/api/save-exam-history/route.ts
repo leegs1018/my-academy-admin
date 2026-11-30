@@ -21,7 +21,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: '인증에 실패했습니다.' }, { status: 401 });
     }
 
-    const { questionPdfPath, answerPdfPath, title, passageExcerpt, passageFull, questionTypes, difficulty } =
+    const { questionPdfPath, answerPdfPath, title, passageExcerpt, passageFull, questionTypes, difficulty, draftId } =
       await request.json() as {
         questionPdfPath: string;
         answerPdfPath?: string | null;
@@ -30,6 +30,7 @@ export async function POST(request: Request) {
         passageFull: string;
         questionTypes: string[];
         difficulty?: string;
+        draftId?: string | null;
       };
 
     if (!questionPdfPath) {
@@ -51,6 +52,9 @@ export async function POST(request: Request) {
       console.error('[save-exam-history] db insert error:', insertErr);
       return NextResponse.json({ error: `DB 저장 실패: ${insertErr.message}` }, { status: 500 });
     }
+
+    // 이력 저장이 끝났으니 서버측 임시 백업은 더 이상 필요 없다 — 실패해도 치명적이지 않으므로 await하지 않는다.
+    if (draftId) void adminClient.from('generated_question_drafts').delete().eq('id', draftId).eq('academy_id', user.id);
 
     return NextResponse.json({ success: true, id: insertData?.id, question_pdf_path: questionPdfPath });
   } catch (error) {
