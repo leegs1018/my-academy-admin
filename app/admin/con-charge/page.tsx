@@ -7,15 +7,14 @@ import { supabase } from '@/lib/supabase';
 const PACKAGES = [
   { amount: 500,   price: '5,000원',   bonus: 0 },
   { amount: 1000,  price: '10,000원',  bonus: 0 },
-  { amount: 3000,  price: '30,000원',  bonus: 5 },
-  { amount: 5000,  price: '50,000원',  bonus: 7 },
-  { amount: 10000, price: '100,000원', bonus: 10 },
+  { amount: 3000,  price: '30,000원',  bonus: 0 },
+  { amount: 5000,  price: '50,000원',  bonus: 5 },
+  { amount: 10000, price: '100,000원', bonus: 7 },
 ];
 
 const getBonus = (amount: number) => {
-  if (amount >= 10000) return 10;
-  if (amount >= 5000)  return 7;
-  if (amount >= 3000)  return 5;
+  if (amount >= 10000) return 7;
+  if (amount >= 5000)  return 5;
   return 0;
 };
 
@@ -267,12 +266,9 @@ function ConChargeContent() {
               <span className="font-black text-gray-600 dark:text-slate-400 text-sm">C</span>
             </div>
             {isCustom && parseInt(customInput) >= 10000 && (
-              <p className="text-[11px] font-black text-yellow-500 mt-1.5">+{getBonusCon(parseInt(customInput)).toLocaleString()}C 추가 적립 (10%)</p>
-            )}
-            {isCustom && parseInt(customInput) >= 5000 && parseInt(customInput) < 10000 && (
               <p className="text-[11px] font-black text-yellow-500 mt-1.5">+{getBonusCon(parseInt(customInput)).toLocaleString()}C 추가 적립 (7%)</p>
             )}
-            {isCustom && parseInt(customInput) >= 3000 && parseInt(customInput) < 5000 && (
+            {isCustom && parseInt(customInput) >= 5000 && parseInt(customInput) < 10000 && (
               <p className="text-[11px] font-black text-yellow-500 mt-1.5">+{getBonusCon(parseInt(customInput)).toLocaleString()}C 추가 적립 (5%)</p>
             )}
           </button>
@@ -280,7 +276,7 @@ function ConChargeContent() {
         <div className="mt-4 space-y-1">
           <p className="text-xs text-gray-400 dark:text-slate-500 font-bold">1,000 CON = 10,000원 · 부가세 포함</p>
           <p className="text-xs text-gray-400 dark:text-slate-500 font-bold">최소 충전 금액은 500 CON 이상입니다.</p>
-          <p className="text-xs text-gray-400 dark:text-slate-500 font-bold">직접 입력 시 10,000C 이상이면 +10% 추가 적립됩니다.</p>
+          <p className="text-xs text-gray-400 dark:text-slate-500 font-bold">직접 입력 시 5,000C 이상 +5%, 10,000C 이상 +7% 추가 적립됩니다.</p>
         </div>
       </div>
 
