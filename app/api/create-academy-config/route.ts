@@ -41,6 +41,9 @@ export async function POST(request: NextRequest) {
     let dbError = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       const kioskCode = generateKioskCode();
+      // sms_marketing_agreed는 별도로 업데이트한다 — PostgREST 스키마 캐시가
+      // 이 컬럼을 인식하지 못하는 경우가 있어(컬럼 자체는 존재), 메인 insert에
+      // 포함하면 전체 행 생성 자체가 실패한다. 행 생성을 더 중요하게 보고 분리한다.
       const { error } = await db.from('academy_config').insert([{
         user_id: user.id,
         academy_name: academyName,
@@ -50,7 +53,6 @@ export async function POST(request: NextRequest) {
         points,
         kiosk_code: kioskCode,
         own_referral_code: ownReferralCode,
-        sms_marketing_agreed: smsMarketingAgreed,
       }]);
       if (!error) { dbError = null; break; }
       if (error.code === '23505') { dbError = error; continue; }
@@ -62,6 +64,12 @@ export async function POST(request: NextRequest) {
       console.error('[create-academy-config] insert 실패:', dbError);
       return NextResponse.json({ error: dbError.message }, { status: 500 });
     }
+
+    const { error: smsErr } = await db
+      .from('academy_config')
+      .update({ sms_marketing_agreed: smsMarketingAgreed })
+      .eq('user_id', user.id);
+    if (smsErr) console.warn('[create-academy-config] sms_marketing_agreed 반영 실패:', smsErr.message);
 
     return NextResponse.json({ success: true });
   } catch (e) {
