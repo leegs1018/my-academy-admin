@@ -12,13 +12,6 @@ type MenuItem = FlatMenuItem | GroupMenuItem;
 
 const menuItems: MenuItem[] = [
   { href: '/admin',              label: '홈 대시보드',     icon: '🏠' },
-  { href: '/admin/student',      label: '학생 등록',       icon: '👤' },
-  { href: '/admin/class',        label: '클래스 관리',     icon: '🏫' },
-  { href: '/admin/student-list', label: '학생 명부',       icon: '📋' },
-  { href: '/admin/grade-input',  label: '성적 관리',       icon: '✍️' },
-  { href: '/admin/report',       label: '성적표 발행',     icon: '📈' },
-  { href: '/admin/attendance',   label: '일정 및 출석관리', icon: '✅' },
-  { href: '/admin/sms',          label: '문자 발송',       icon: '📱' },
   {
     label: 'AI 문제 생성',
     icon: '🤖',
@@ -28,12 +21,25 @@ const menuItems: MenuItem[] = [
       { href: '/admin/ai-questions',  label: '실전 변형 문제', icon: '🎯' },
     ],
   },
-  { href: '/admin/payments',     label: '청구·수납 관리',  icon: '💰' },
-  { href: '/admin/guide',        label: '이용 가이드',     icon: '📖' },
+  {
+    label: '학원 관리',
+    icon: '🏫',
+    children: [
+      { href: '/admin/student',      label: '학생 등록',       icon: '👤' },
+      { href: '/admin/student-list', label: '학생 명부',       icon: '📋' },
+      { href: '/admin/class',        label: '클래스 관리',     icon: '🏫' },
+      { href: '/admin/grade-input',  label: '성적 관리',       icon: '✍️' },
+      { href: '/admin/report',       label: '성적표 발행',     icon: '📈' },
+      { href: '/admin/attendance',   label: '일정 및 출석관리', icon: '✅' },
+      { href: '/admin/payments',     label: '청구·수납 관리',  icon: '💰' },
+    ],
+  },
+  { href: '/admin/sms',          label: '문자 발송',       icon: '📱' },
   { href: '/admin/con-charge',   label: 'CON 충전',        icon: '💳' },
   { href: '/admin/con-history',  label: 'CON 사용 이력',   icon: '⭐' },
-  { href: '/admin/notices',      label: '공지사항',        icon: '📢' },
+  { href: '/admin/guide',        label: '이용 가이드',     icon: '📖' },
   { href: '/admin/inquiries',    label: '문의하기',        icon: '💬' },
+  { href: '/admin/notices',      label: '공지사항',        icon: '📢' },
   { href: '/admin/account',      label: '계정 정보',       icon: '⚙️' },
 ];
 
@@ -242,10 +248,12 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
 
         <nav className="flex-1 overflow-y-auto custom-scrollbar py-4 px-3">
           <div className="space-y-0.5">
-            {menuItems.filter(item =>
-              (item.label !== '문자 발송' || smsEnabled) &&
-              item.label !== '청구·수납 관리'
-            ).map((item) => {
+            {menuItems
+              .filter(item => item.label !== '문자 발송' || smsEnabled)
+              .map(item => item.children
+                ? { ...item, children: item.children.filter(c => c.label !== '청구·수납 관리') }
+                : item)
+              .map((item) => {
               if (item.children) {
                 const isAnyChildActive = item.children.some(c => pathname.startsWith(c.href));
                 const isExpanded = expandedGroup === item.label || isAnyChildActive;
