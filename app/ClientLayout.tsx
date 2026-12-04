@@ -96,6 +96,15 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
           .select('academy_name, kiosk_code, points, role, own_referral_code, sms_enabled, notification_method')
           .eq('user_id', session.user.id)
           .single();
+        if (!data) {
+          // academy_config 행이 아예 없는 계정 — 예전 가입 과정의 오류 등으로 생길 수 있다.
+          // 서버(서비스 롤)에서 즉시 자가복구해, 다음 화면부터는 정상 동작하게 한다.
+          fetch('/api/create-academy-config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+            body: JSON.stringify({ points: 0, smsMarketingAgreed: false }),
+          }).catch(() => {});
+        }
         if (data?.academy_name) setAcademyName(data.academy_name);
         if (data?.kiosk_code) setKioskCode(data.kiosk_code);
         if (data?.points !== undefined) setPoints(data.points);
@@ -124,17 +133,24 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
         // 수퍼어드민 "마지막 접속" 표시용 — Supabase Auth의 last_sign_in_at은 로그인
         // 세션이 길게 유지되는(재로그인 없이 토큰만 갱신되는) 경우 갱신되지 않아 실제
         // 활동을 못 잡는다. 페이지 이동마다 직접 접속 시각을 남기되, 너무 잦은 쓰기를
-        // 막기 위해 10분에 한 번만 갱신한다.
-        try {
-          const THROTTLE_MS = 10 * 60 * 1000;
-          const last = Number(localStorage.getItem('con-edu-last-active-touch') || '0');
-          if (Date.now() - last > THROTTLE_MS) {
-            localStorage.setItem('con-edu-last-active-touch', String(Date.now()));
-            void supabase.from('academy_config')
-              .update({ last_active_at: new Date().toISOString() })
-              .eq('user_id', session.user.id);
-          }
-        } catch { /* localStorage 접근 실패는 무시 */ }
+        // 막기 위해 10분에 한 번만 갱신한다. 서버(서비스 롤)를 경유해 기록한다 —
+        // 클라이언트에서 anon 세션으로 직접 update하던 기존 방식은 원인 불명으로
+        // 단 한 번도 성공 기록이 없었다(전 계정 last_active_at이 계속 null).
+        // data가 없는(= academy_config 행이 아직 없는) 계정은 위에서 자가복구를
+        // 걸어뒀으니, 다음 페이지 이동부터 기록된다.
+        if (data) {
+          try {
+            const THROTTLE_MS = 10 * 60 * 1000;
+            const last = Number(localStorage.getItem('con-edu-last-active-touch') || '0');
+            if (Date.now() - last > THROTTLE_MS) {
+              localStorage.setItem('con-edu-last-active-touch', String(Date.now()));
+              fetch('/api/track-active', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${session.access_token}` },
+              }).catch(() => {});
+            }
+          } catch { /* localStorage 접근 실패는 무시 */ }
+        }
       }
     };
     getAcademyInfo();
