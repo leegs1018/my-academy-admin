@@ -122,36 +122,37 @@ export default function RegisterContent() {
         // 학원명 미입력 시 랜덤 이름 생성
         const academyName = formData.academyName.trim() || generateRandomAcademyName();
 
-        const generateKioskCode = () => Math.floor(100000 + Math.random() * 900000).toString();
-        let kioskCode = generateKioskCode();
-        const ownReferralCode = Math.random().toString(36).slice(2, 10).toUpperCase();
+        // academy_config 생성은 서버(서비스 롤)에서 처리한다 — 가입 직후 세션/RLS 타이밍에
+        // 의존하는 클라이언트 직접 insert는 조용히 실패해 "프로필 미완성" 학원을 만드는 원인이었다.
+        const { data: { session: newSession } } = await supabase.auth.getSession();
+        const token = newSession?.access_token;
 
-        let dbError = null;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          const { error } = await supabase
-            .from('academy_config')
-            .insert([{
-              user_id: data.user.id,
-              academy_name: academyName,
-              academy_phone: formData.academyPhone.trim() || null,
+        let dbError: { message: string } | null = null;
+        if (!token) {
+          dbError = { message: '세션을 확인할 수 없습니다.' };
+        } else {
+          const createRes = await fetch('/api/create-academy-config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({
+              academyName,
+              academyPhone: formData.academyPhone.trim() || null,
               mobile: formData.mobile.trim() || null,
-              referral_code: enteredCode || null,
+              referralCode: enteredCode || null,
               points: initialPoints,
-              kiosk_code: kioskCode,
-              own_referral_code: ownReferralCode,
-              sms_marketing_agreed: formData.smsMarketingAgreed,
-            }]);
-          if (!error) { dbError = null; break; }
-          if (error.code === '23505') { kioskCode = generateKioskCode(); dbError = error; }
-          else { dbError = error; break; }
+              smsMarketingAgreed: formData.smsMarketingAgreed,
+            }),
+          });
+          if (!createRes.ok) {
+            const createJson = await createRes.json().catch(() => ({})) as { error?: string };
+            dbError = { message: createJson.error || `저장 실패 (${createRes.status})` };
+          }
         }
 
         if (dbError) {
           console.error('DB 저장 실패:', dbError);
           alert('가입은 완료되었으나 학원 정보 설정 중 오류가 발생했습니다. 고객센터로 문의해주세요.');
         } else {
-          const { data: { session: newSession } } = await supabase.auth.getSession();
-          const token = newSession?.access_token;
           // 가입 보너스 CON 이력 기록
           if (token) {
             fetch('/api/signup-record', {

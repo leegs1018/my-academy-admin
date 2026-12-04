@@ -219,10 +219,13 @@ export default function AccountPage() {
     setSaveMsg('');
 
     // 기본 필드 업데이트 (sms_marketing_agreed 제외 — 컬럼 타입 이슈 대비)
-    const { error } = await supabase
+    // .select()로 실제 반영된 행을 받아와, update가 "에러 없이 0건 매칭"되는
+    // 경우(= academy_config 행 자체가 없는 계정)를 조용히 놓치지 않도록 한다.
+    const { data: updated, error } = await supabase
       .from('academy_config')
       .update({ academy_name: academyName, academy_phone: academyPhone, mobile })
-      .eq('user_id', userId);
+      .eq('user_id', userId)
+      .select('user_id');
 
     if (error) {
       console.error('[handleSave] update error:', error);
@@ -230,6 +233,31 @@ export default function AccountPage() {
       setSaveMsg(`저장 중 오류가 발생했습니다. (${error.message})`);
       setTimeout(() => setSaveMsg(''), 5000);
       return;
+    }
+
+    if (!updated || updated.length === 0) {
+      // academy_config 행이 아예 없는 계정 — 지금 입력한 값으로 행을 새로 생성해 복구한다.
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        const token = session?.access_token;
+        if (!token) throw new Error('세션을 확인할 수 없습니다.');
+        const createRes = await fetch('/api/create-academy-config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          body: JSON.stringify({
+            academyName, academyPhone, mobile,
+            referralCode: null, points: 0, smsMarketingAgreed,
+          }),
+        });
+        const createJson = await createRes.json().catch(() => ({})) as { error?: string };
+        if (!createRes.ok) throw new Error(createJson.error || `저장 실패 (${createRes.status})`);
+      } catch (e) {
+        console.error('[handleSave] 계정 복구 실패:', e);
+        setSaving(false);
+        setSaveMsg(`저장 중 오류가 발생했습니다. (${e instanceof Error ? e.message : '알 수 없는 오류'})`);
+        setTimeout(() => setSaveMsg(''), 5000);
+        return;
+      }
     }
 
     // sms_marketing_agreed 별도 업데이트 (실패해도 무시)
