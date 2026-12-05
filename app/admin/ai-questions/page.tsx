@@ -2194,7 +2194,7 @@ function AiQuestionsContent() {
                 <p className="text-sm font-black text-gray-800">변형 지문으로</p>
                 <p className="text-xs text-gray-500 mt-1">
                   변형된 지문으로 유형이 생성됩니다.
-                  {' '}(CON {typePricing['passage_transform'] ?? 15}개 추가)
+                  {' '}({typePricing['passage_transform'] ?? 15}C 사용)
                 </p>
               </button>
             </div>
@@ -3000,7 +3000,7 @@ function AiQuestionsContent() {
                 <p className="text-sm font-black text-gray-800">변형 지문으로</p>
                 <p className="text-xs text-gray-500 mt-1">
                   변형된 지문으로 유형이 생성됩니다.
-                  {' '}(CON {mockTypePricing['passage_transform'] ?? 15}개 추가)
+                  {' '}({mockTypePricing['passage_transform'] ?? 15}C 사용)
                 </p>
               </button>
             </div>
