@@ -816,6 +816,36 @@ function shuffleWordOrderSentences(sentences: unknown): void {
   }
 }
 
+// 문장배열/문단배열/어법+순서배열: AI는 지시해도 결국 "진짜 순서"대로 라벨(A,B,C...)을
+// 붙여 반환하는 경우가 대부분이라, 그대로 두면 화면에 A→끝까지 순서대로 읽기만 해도
+// 정답이 나온다. 그렇다고 배열 순서(표시 위치)만 섞으면 라벨 자체가 뒤죽박죽
+// (F,D,C,G,...)으로 보여 학생이 읽기 불편해진다. 그래서: 1) items는 AI가 준 그대로
+// (=진짜 순서)를 정답 기준으로 삼고, 2) 화면에는 항상 라벨을 순서대로 다시 붙이되,
+// 3) 그 라벨 밑에 들어가는 내용(text)만 실제로 섞어서, 라벨은 항상 순서대로 보이면서
+// 정답은 라벨 기준으로 뒤섞이게 만든다. labelAt으로 라벨 형식(괄호 포함 여부 등)을
+// 호출부에서 정할 수 있다.
+function shuffleAndRelabel(
+  items: Array<{ text: string }>, labelAt: (i: number) => string
+): { shuffled: Array<{ label: string; text: string }>; answerLabels: string[] } {
+  const n = items.length;
+  const labels = items.map((_, i) => labelAt(i));
+  const order = [...Array(n).keys()];
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  // 우연히 원래 순서 그대로 나오면(특히 n이 작을 때 흔함) 한 번 더 섞는다.
+  if (n > 1 && order.every((v, i) => v === i)) {
+    [order[0], order[1]] = [order[1], order[0]];
+  }
+  const shuffled = order.map((origIdx, pos) => ({ label: labels[pos], text: items[origIdx].text }));
+  // answerLabels: items를 "원래(정답) 순서"로 봤을 때, 각 순번에 지금 어떤 새 라벨이
+  // 붙었는지를 순서대로 나열 — 즉 학생이 써야 할 정답 라벨 순서.
+  const answerLabels = new Array<string>(n);
+  order.forEach((origIdx, pos) => { answerLabels[origIdx] = labels[pos]; });
+  return { shuffled, answerLabels };
+}
+
 // 숫자/수치 표현이 선택지로 들어간 어휘 문항 제거 (내용과 무관한 어휘 방지용 안전장치)
 function stripIrrelevantVocabChoices(passage: string, answerKey: string): { passage: string; answerKey: string } {
   const choiceRegex = /(\d+)\[([^\]]+)\]/g;
@@ -1018,7 +1048,8 @@ export async function POST(request: Request) {
         parsed.q2_items = items;
       }
 
-      // paragraph_order: shuffled_paragraphs 표시 순서 강제 셔플 (AI가 순서대로 반환하는 문제 방지)
+      // paragraph_order: (A)(B)(C) 라벨은 항상 순서대로 보이게 유지하면서, 그 밑에
+      // 들어가는 단락 내용만 실제로 섞는다 (AI가 그냥 진짜 순서로 반환하는 문제 방지).
       if (type === 'paragraph_order' && Array.isArray(parsed.shuffled_paragraphs)) {
         let arr = parsed.shuffled_paragraphs as Array<{label: string; text: string}>;
         // (A)(B)(C) 3개로 고정 — AI가 지시를 무시하고 (D)(E)까지 더 잘게 쪼개 반환하면
@@ -1026,51 +1057,36 @@ export async function POST(request: Request) {
         if (arr.length > 3) {
           const merged = arr.slice(2).map(p => p.text).join(' ');
           arr = [...arr.slice(0, 2), { label: arr[2].label, text: merged }];
-          // 병합으로 사라진 (D)(E) 등의 레이블이 answer_key 문자열에 남아있으면 제거한다.
-          if (typeof parsed.answer_key === 'string') {
-            parsed.answer_key = (parsed.answer_key as string).replace(/\s*-?\s*\([D-Z]\)/gi, '');
-          }
         }
         if (arr.length >= 2) {
-          for (let i = arr.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [arr[i], arr[j]] = [arr[j], arr[i]];
-          }
+          const { shuffled, answerLabels } = shuffleAndRelabel(arr, i => String.fromCharCode(65 + i));
+          parsed.shuffled_paragraphs = shuffled;
+          parsed.answer_key = `올바른 순서: ${answerLabels.map(l => `(${l})`).join(' - ')}`;
+        } else {
+          parsed.shuffled_paragraphs = arr;
         }
-        parsed.shuffled_paragraphs = arr;
       }
 
-      // sentence_arrange: shuffled_sentences 표시 순서 강제 셔플 (동일한 이유)
+      // sentence_arrange: 위와 동일한 이유로 라벨은 순서대로, 문장 내용만 섞는다.
       if (type === 'sentence_arrange' && Array.isArray(parsed.shuffled_sentences)) {
         const arr = parsed.shuffled_sentences as Array<{label: string; text: string}>;
         if (arr.length >= 2) {
-          for (let i = arr.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [arr[i], arr[j]] = [arr[j], arr[i]];
-          }
-          parsed.shuffled_sentences = arr;
+          const { shuffled, answerLabels } = shuffleAndRelabel(arr, i => String.fromCharCode(65 + i));
+          parsed.shuffled_sentences = shuffled;
+          parsed.answer_key = `올바른 순서: ${answerLabels.map(l => `(${l})`).join(' - ')}`;
         }
       }
 
-      // combo_grammar_order: (B)~(E) 단락 표시 순서를 강제 셔플
-      // AI가 항상 논리 순서대로 반환하므로 코드에서 직접 섞어 학생이 맞춰야 하도록 함
+      // combo_grammar_order: 첫 (A) 단락은 고정, 나머지 (B)~(E)는 paragraph_order와 동일한
+      // 방식으로 라벨은 항상 순서대로(B,C,D,E) 보이게 유지하면서 내용만 실제로 섞는다.
       if (type === 'combo_grammar_order' && Array.isArray(parsed.paragraphs)) {
         const paras = parsed.paragraphs as Array<{label: string; text: string}>;
         if (paras.length >= 3) {
           const fixed = paras[0]; // (A) 고정
           const rest = paras.slice(1);
-          // Fisher-Yates 셔플
-          for (let i = rest.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [rest[i], rest[j]] = [rest[j], rest[i]];
-          }
-          // 원래 순서 그대로인 경우 한 번 더 스왑
-          const origLabels = paras.slice(1).map(p => p.label);
-          const isStillOriginal = rest.every((p, i) => p.label === origLabels[i]);
-          if (isStillOriginal && rest.length > 1) {
-            [rest[0], rest[1]] = [rest[1], rest[0]];
-          }
-          parsed.paragraphs = [fixed, ...rest];
+          const { shuffled, answerLabels } = shuffleAndRelabel(rest, i => `(${String.fromCharCode(66 + i)})`);
+          parsed.paragraphs = [fixed, ...shuffled];
+          parsed.order_answer = [fixed.label, ...answerLabels].join(' - ');
         }
       }
 
