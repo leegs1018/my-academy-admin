@@ -934,13 +934,16 @@ export async function POST(request: Request) {
           return NextResponse.json({ error: 'INSUFFICIENT_CON', required: totalCost, balance }, { status: 402 });
         }
         const db = createAdminClient();
+        const baseDesc = tab === 'mock' && mockMeta
+          ? `워크북 (모의) ${WB_TYPE_LABELS[type] ?? type} · ${'items' in mockMeta ? mockMeta.items.join(', ') : `${mockMeta.year}년 ${mockMeta.grade} ${mockMeta.institution.split('/')[0]} ${mockMeta.numbers.join('·')}번`}`
+          : `워크북 (직접) ${WB_TYPE_LABELS[type] ?? type} × ${validPassages.length}지문`;
+        // batchId: 한 번의 "생성" 클릭에서 유형별로 따로 차감되는 여러 건을 슈퍼어드민
+        // 콘 사용 이력에서 한 줄로 묶어 보여주기 위해 description에 함께 남긴다.
         const { error: deductError } = await db.rpc('deduct_con', {
           p_academy_id: academy_id,
           p_amount: totalCost,
           p_feature_key: featureKey,
-          p_description: tab === 'mock' && mockMeta
-            ? `워크북 (모의) ${type} · ${'items' in mockMeta ? mockMeta.items.join(', ') : `${mockMeta.year}년 ${mockMeta.grade} ${mockMeta.institution.split('/')[0]} ${mockMeta.numbers.join('·')}번`}`
-            : `워크북 (직접) ${WB_TYPE_LABELS[type] ?? type} × ${validPassages.length}지문`,
+          p_description: batchId ? `${baseDesc} {{batch:${batchId}}}` : baseDesc,
         });
         if (deductError) {
           if (deductError.message?.includes('INSUFFICIENT_CON')) {

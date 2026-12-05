@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 
 interface Transaction {
   id: string;
@@ -101,6 +101,63 @@ function parseUsedTypes(desc: string | null): { types: string[]; rest: string } 
   return { types, rest };
 }
 
+// "유형1 외 N" 축약 + 마우스 오버 시 전체 유형 목록을 보여주는 배지 — 실전변형(단일 행에
+// 여러 유형)과 워크북(여러 행을 한 행으로 묶은 경우) 모두에서 재사용한다.
+function TypeListBadge({ types }: { types: string[] }) {
+  if (types.length === 0) return null;
+  return (
+    <div className="relative group inline-block w-fit">
+      <span>
+        {types[0]}
+        {types.length > 1 && <span className="text-slate-500"> 외 {types.length - 1}</span>}
+      </span>
+      {types.length > 1 && (
+        <div className="hidden group-hover:block absolute z-10 top-full left-0 mt-1 bg-slate-800 border border-slate-700 rounded-lg shadow-xl p-2 whitespace-nowrap">
+          {types.map((ty, i) => (
+            <div key={i} className="text-xs font-bold text-slate-200 py-0.5">{ty}</div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface DisplayTransaction extends Transaction {
+  _groupTypes?: string[];
+  _groupSub?: string;
+}
+
+// 워크북은 직접입력에서 여러 유형을 동시에 선택해도 유형별로 따로 콘이 차감되어 행이 나뉜다.
+// 같은 "생성" 클릭에서 나온 행임을 알 수 있도록 description에 심어둔 {{batch:id}} 마커로
+// 묶어서, 실전변형처럼 한 행으로 보여준다 (금액은 합산, 잔액은 배치 내 가장 낮은 값 = 최종 잔액).
+function groupWorkbookBatches(list: Transaction[]): DisplayTransaction[] {
+  const out: DisplayTransaction[] = [];
+  const byBatch = new Map<string, DisplayTransaction>();
+  for (const t of list) {
+    const isWb = t.feature_key?.startsWith('wb_direct_') || t.feature_key?.startsWith('wb_mock_');
+    const bm = isWb ? t.description?.match(/\{\{batch:([^}]+)\}\}/) : null;
+    if (!bm) { out.push(t); continue; }
+
+    const batchKey = bm[1];
+    const typeKey = t.feature_key!.replace(/^wb_(direct|mock)_/, '');
+    const typeLabel = WB_TYPE_LABELS[typeKey] ?? typeKey;
+    let g = byBatch.get(batchKey);
+    if (!g) {
+      const cleanDesc = t.description!.replace(/\s*\{\{batch:[^}]+\}\}/, '');
+      const sub = cleanDesc.replace(typeLabel, '').replace(/\s{2,}/g, ' ').trim();
+      g = { ...t, description: cleanDesc, _groupTypes: [], _groupSub: sub };
+      byBatch.set(batchKey, g);
+      out.push(g);
+    } else {
+      g.amount += t.amount;
+      g.balance_after = Math.min(g.balance_after, t.balance_after);
+      if (new Date(t.created_at) < new Date(g.created_at)) g.created_at = t.created_at;
+    }
+    g._groupTypes!.push(typeLabel);
+  }
+  return out;
+}
+
 function toLocalDate(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
@@ -138,6 +195,7 @@ export default function ConHistoryPage() {
   const [page, setPage] = useState(1);
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const displayRows = useMemo(() => groupWorkbookBatches(transactions), [transactions]);
   const [total, setTotal] = useState(0);
   const [summary, setSummary] = useState<Summary>({ total_charge: 0, total_deduct: 0, by_feature: {} });
   const [loading, setLoading] = useState(false);
@@ -341,7 +399,7 @@ export default function ConHistoryPage() {
               </tr>
             </thead>
             <tbody>
-              {transactions.map(t => (
+              {displayRows.map(t => (
                 <tr key={t.id} className="border-t border-slate-800/60 hover:bg-slate-800/20 transition-colors">
                   <td className="py-3 px-4 text-xs font-bold text-slate-500 whitespace-nowrap">{formatDate(t.created_at)}</td>
                   <td className="py-3 px-4 font-black text-white text-xs whitespace-nowrap">{t.academy_name}</td>
@@ -350,26 +408,26 @@ export default function ConHistoryPage() {
                       {t.type === 'charge' ? '충전' : '사용'}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-xs font-bold text-slate-400 whitespace-nowrap">{featureLabel(t.feature_key, t.description)}</td>
+                  <td className="py-3 px-4 text-xs font-bold text-slate-400 whitespace-nowrap">
+                    {t._groupTypes
+                      ? `워크북 (${t.feature_key?.startsWith('wb_mock_') ? '모의' : '직접'})`
+                      : featureLabel(t.feature_key, t.description)}
+                  </td>
                   <td className="py-3 px-4 text-xs font-bold text-slate-300 max-w-xs">
                     {(() => {
+                      if (t._groupTypes) {
+                        return (
+                          <div className="flex flex-col gap-0.5">
+                            <TypeListBadge types={t._groupTypes} />
+                            {t._groupSub && <span className="text-slate-500 text-[11px]">{t._groupSub}</span>}
+                          </div>
+                        );
+                      }
                       const { types, rest } = parseUsedTypes(t.description);
                       if (types.length === 0) return <span title={t.description ?? ''}>{translateDesc(t.description)}</span>;
                       return (
                         <div className="flex flex-col gap-0.5">
-                          <div className="relative group inline-block w-fit">
-                            <span>
-                              {types[0]}
-                              {types.length > 1 && <span className="text-slate-500"> 외 {types.length - 1}</span>}
-                            </span>
-                            {types.length > 1 && (
-                              <div className="hidden group-hover:block absolute z-10 top-full left-0 mt-1 bg-slate-800 border border-slate-700 rounded-lg shadow-xl p-2 whitespace-nowrap">
-                                {types.map((ty, i) => (
-                                  <div key={i} className="text-xs font-bold text-slate-200 py-0.5">{ty}</div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
+                          <TypeListBadge types={types} />
                           <span className="text-slate-500 text-[11px]">{translateDesc(rest)}</span>
                         </div>
                       );
@@ -383,7 +441,7 @@ export default function ConHistoryPage() {
                   <td className="py-3 px-4 text-right font-black text-yellow-400 whitespace-nowrap">{t.balance_after.toLocaleString()} C</td>
                 </tr>
               ))}
-              {!loading && transactions.length === 0 && (
+              {!loading && displayRows.length === 0 && (
                 <tr>
                   <td colSpan={7} className="py-16 text-center text-slate-600 font-bold">이력이 없습니다</td>
                 </tr>
