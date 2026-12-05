@@ -1655,7 +1655,7 @@ export async function POST(request: Request) {
       const avgPrice = totalQuestions > 0 ? Math.round(totalCost / totalQuestions) : 0;
 
       if (wantsTransform) {
-        transformCost = priceMap[transformKey] ?? 15;
+        transformCost = priceMap[transformKey] ?? 5;
         totalCost += transformCost;
       }
 

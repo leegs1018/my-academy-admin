@@ -2197,7 +2197,7 @@ function AiQuestionsContent() {
                 <p className="text-sm font-black text-gray-800">변형 지문으로</p>
                 <p className="text-xs text-gray-500 mt-1">
                   변형된 지문으로 유형이 생성됩니다.
-                  {' '}(지문당 {typePricing['passage_transform'] ?? 15}C 사용)
+                  {' '}(지문당 {typePricing['passage_transform'] ?? 5}C 사용)
                 </p>
               </button>
             </div>
@@ -2309,11 +2309,18 @@ function AiQuestionsContent() {
           {(() => {
             const passageCount = 1 + extraPassages.length;
             const defaultPrice = aiPrice ?? 20;
-            const totalCon = passageCount * validConfigs.reduce((s, c) => s + (typePricing[c.type] ?? defaultPrice) * c.count, 0);
+            const typeCon = validConfigs.reduce((s, c) => s + (typePricing[c.type] ?? defaultPrice) * c.count, 0);
+            const transformCon = transformPassage ? (typePricing['passage_transform'] ?? 5) : 0;
+            const conPerPassage = typeCon + transformCon;
+            const totalCon = passageCount * conPerPassage;
             if (totalCon <= 0 || validConfigs.length === 0) return null;
             return (
               <div className="px-4 py-3 bg-amber-50 border border-amber-200 rounded-2xl text-sm text-amber-800 font-bold text-center space-y-1">
-                <p>총 {passageCount}지문 × {validConfigs.length}유형 → <span className="font-black text-amber-900">{totalCon.toLocaleString()} CON</span> 차감 예정</p>
+                {transformPassage && (
+                  <p className="text-xs text-amber-700">변형 지문 설정: 지문당 {transformCon}C 사용</p>
+                )}
+                <p>지문당 {conPerPassage} CON × {passageCount}지문</p>
+                <p>총 <span className="font-black text-amber-900">{totalCon.toLocaleString()} CON</span> 차감 예정</p>
                 <p className="text-xs text-amber-600 font-medium">생성되는 유형이 많을수록 시간이 더 소요됩니다.</p>
               </div>
             );
@@ -3003,7 +3010,7 @@ function AiQuestionsContent() {
                 <p className="text-sm font-black text-gray-800">변형 지문으로</p>
                 <p className="text-xs text-gray-500 mt-1">
                   변형된 지문으로 유형이 생성됩니다.
-                  {' '}(지문당 {mockTypePricing['passage_transform'] ?? 15}C 사용)
+                  {' '}(지문당 {mockTypePricing['passage_transform'] ?? 5}C 사용)
                 </p>
               </button>
             </div>
@@ -3075,11 +3082,16 @@ function AiQuestionsContent() {
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
             {(() => {
               const defaultPrice = aiPrice ?? 20;
-              const conPerPassage = validConfigs.reduce((s, c) => s + (mockTypePricing[c.type] ?? typePricing[c.type] ?? defaultPrice) * c.count, 0);
+              const typeCon = validConfigs.reduce((s, c) => s + (mockTypePricing[c.type] ?? typePricing[c.type] ?? defaultPrice) * c.count, 0);
+              const transformCon = mockTransformPassage ? (mockTypePricing['passage_transform'] ?? 5) : 0;
+              const conPerPassage = typeCon + transformCon;
               const pCount = mockSortedSelectedNumbers.length || 0;
               if (conPerPassage <= 0 || pCount === 0) return null;
               return (
                 <div className="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-800 font-bold text-center space-y-1">
+                  {mockTransformPassage && (
+                    <p className="text-xs text-amber-700">변형 지문 설정: 지문당 {transformCon}C 사용</p>
+                  )}
                   <p>지문당 {conPerPassage} CON · {pCount}지문</p>
                   <p>총 <span className="font-black text-amber-900">{(conPerPassage * pCount).toLocaleString()} CON</span> 차감 예정</p>
                 </div>
