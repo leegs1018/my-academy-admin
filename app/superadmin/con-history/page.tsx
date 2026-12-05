@@ -90,6 +90,17 @@ function translateDesc(desc: string | null): string {
   );
 }
 
+// 실전변형처럼 한 번의 결제에 여러 유형이 섞인 경우, description에 "[어법 유형, 흐름 유형]"
+// 형태로 남겨둔 유형 목록을 분리해 "어법 유형 외 N"으로 축약 표시하기 위해 파싱한다.
+function parseUsedTypes(desc: string | null): { types: string[]; rest: string } {
+  if (!desc) return { types: [], rest: '-' };
+  const m = desc.match(/\[([^\]]+)\]/);
+  if (!m || m.index === undefined) return { types: [], rest: desc };
+  const types = m[1].split(',').map(s => s.trim()).filter(Boolean);
+  const rest = (desc.slice(0, m.index) + desc.slice(m.index + m[0].length)).replace(/\s{2,}/g, ' ').trim();
+  return { types, rest };
+}
+
 function toLocalDate(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
@@ -340,7 +351,30 @@ export default function ConHistoryPage() {
                     </span>
                   </td>
                   <td className="py-3 px-4 text-xs font-bold text-slate-400 whitespace-nowrap">{featureLabel(t.feature_key, t.description)}</td>
-                  <td className="py-3 px-4 text-xs font-bold text-slate-300 max-w-xs" title={t.description ?? ''}>{translateDesc(t.description)}</td>
+                  <td className="py-3 px-4 text-xs font-bold text-slate-300 max-w-xs">
+                    {(() => {
+                      const { types, rest } = parseUsedTypes(t.description);
+                      if (types.length === 0) return <span title={t.description ?? ''}>{translateDesc(t.description)}</span>;
+                      return (
+                        <div className="flex flex-col gap-0.5">
+                          <div className="relative group inline-block w-fit">
+                            <span>
+                              {types[0]}
+                              {types.length > 1 && <span className="text-slate-500"> 외 {types.length - 1}</span>}
+                            </span>
+                            {types.length > 1 && (
+                              <div className="hidden group-hover:block absolute z-10 top-full left-0 mt-1 bg-slate-800 border border-slate-700 rounded-lg shadow-xl p-2 whitespace-nowrap">
+                                {types.map((ty, i) => (
+                                  <div key={i} className="text-xs font-bold text-slate-200 py-0.5">{ty}</div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          <span className="text-slate-500 text-[11px]">{translateDesc(rest)}</span>
+                        </div>
+                      );
+                    })()}
+                  </td>
                   <td className="py-3 px-4 text-right font-black whitespace-nowrap">
                     <span className={t.type === 'charge' ? 'text-emerald-400' : 'text-red-400'}>
                       {t.type === 'charge' ? '+' : '-'}{t.amount.toLocaleString()} C
