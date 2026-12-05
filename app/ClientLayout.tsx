@@ -59,7 +59,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [userId, setUserId] = useState('');
   const [userEmail, setUserEmail] = useState('');
-  const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
+  const [expandedGroup, setExpandedGroup] = useState<string | null>('AI 문제 생성');
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
   const pathname = usePathname();

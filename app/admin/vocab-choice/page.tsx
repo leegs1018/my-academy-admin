@@ -3120,7 +3120,7 @@ export default function WorkbookPage() {
   const [loadingNumbers, setLoadingNumbers] = useState<Set<string>>(new Set());
 
   // Shared: type, difficulty, generation
-  const [selectedTypes, setSelectedTypes] = useState<Set<WorkbookType>>(new Set(['passage_translation']));
+  const [selectedTypes, setSelectedTypes] = useState<Set<WorkbookType>>(new Set());
   const [difficulty, setDifficulty] = useState<Difficulty>('b2');
   const [generating, setGenerating] = useState(false);
   const genProgress = useProgressSimulator(25);
