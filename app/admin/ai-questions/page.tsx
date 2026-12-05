@@ -31,6 +31,7 @@ interface ExamQuestion {
   choice_translations?: string[];
   answer: number;
   explanation: string;
+  summary_translation?: string;
   _passageText?: string;
   _passageNumber?: number;
   // 모의고사 탭에서 서로 다른 시험을 섞어 선택한 경우, 그룹 헤더에 지문 순번 대신
@@ -797,7 +798,23 @@ async function buildAnswerPdfBlob(questions: ExamQuestion[], title: string): Pro
       const pts = q.question_text.split('\n\n');
       const sumText = pts.slice(1).join('\n\n').replace(/^\[요약문\]\s*/i, '').trim();
       if (sumText) {
-        html += `<div style="font-size:9px;color:#475569;margin-bottom:6px;padding:5px 7px;background:#f0f4ff;border-radius:3px;line-height:1.6;border:1px solid #c7d2fe;">${esc(sumText)}</div>`;
+        // (A)(B) 빈칸을 정답 선지의 내용으로 채워서 해설지에서 바로 정답을 확인할 수 있게 한다.
+        const answerChoiceText = q.choices?.[q.answer - 1]?.text;
+        const m = answerChoiceText?.match(/\(A\)\s*([^\n]+?)\s*-{2,3}\s*\(B\)\s*(.+)/i);
+        let filled = esc(sumText);
+        if (m) {
+          const [, aVal, bVal] = m;
+          filled = filled
+            .replace(/\(A\)\s*_{3,}/i, `(A) <b style="color:#7c3aed;">${esc(aVal.trim())}</b>`)
+            .replace(/\(B\)\s*_{3,}/i, `(B) <b style="color:#7c3aed;">${esc(bVal.trim())}</b>`);
+        }
+        html += `<div style="font-size:9px;color:#475569;margin-bottom:6px;padding:5px 7px;background:#f0f4ff;border-radius:3px;line-height:1.6;border:1px solid #c7d2fe;">${filled}</div>`;
+        if (q.summary_translation) {
+          html += `<div style="font-size:9px;color:#475569;margin-bottom:6px;padding:5px 7px;background:#f8fafc;border-radius:3px;line-height:1.6;border:1px solid #e2e8f0;">`;
+          html += `<p style="font-weight:900;color:#94a3b8;margin:0 0 2px;">[요약문 번역]</p>`;
+          html += `<p style="margin:0;">${esc(q.summary_translation)}</p>`;
+          html += `</div>`;
+        }
       }
     }
 
@@ -2180,7 +2197,7 @@ function AiQuestionsContent() {
                 <p className="text-sm font-black text-gray-800">변형 지문으로</p>
                 <p className="text-xs text-gray-500 mt-1">
                   변형된 지문으로 유형이 생성됩니다.
-                  {' '}({typePricing['passage_transform'] ?? 15}C 사용)
+                  {' '}(지문당 {typePricing['passage_transform'] ?? 15}C 사용)
                 </p>
               </button>
             </div>
@@ -2986,7 +3003,7 @@ function AiQuestionsContent() {
                 <p className="text-sm font-black text-gray-800">변형 지문으로</p>
                 <p className="text-xs text-gray-500 mt-1">
                   변형된 지문으로 유형이 생성됩니다.
-                  {' '}({mockTypePricing['passage_transform'] ?? 15}C 사용)
+                  {' '}(지문당 {mockTypePricing['passage_transform'] ?? 15}C 사용)
                 </p>
               </button>
             </div>

@@ -300,19 +300,20 @@ _(N:X)_ 마커는 오직 "en" 필드에만 사용합니다.
     case 'paragraph_order':
       return header('아래 영어 지문으로 문단 배열 문제를 생성하세요.') +
 `생성 규칙:
-1. 지문을 3~5개 단락(paragraph)으로 나눕니다.
-2. 첫 번째 단락은 고정 제시합니다 (문두 단락).
-3. 나머지 단락을 (A), (B), (C) 등으로 레이블 붙이고 순서를 섞어 제시합니다.
-4. 각 단락의 문장은 원본 그대로 유지합니다.
-5. 학생이 올바른 순서를 찾아 씁니다.
+1. 지문 전체를 정확히 4개의 단락(paragraph)으로 나눕니다. 그 이상도 이하도 안 됩니다.
+2. 첫 번째 단락은 고정 제시합니다 (문두 단락, 레이블 없음).
+3. 나머지 3개 단락에 반드시 (A), (B), (C) 레이블만 붙이고 순서를 섞어 제시합니다. (D), (E) 등 추가 레이블 절대 금지.
+4. 각 단락은 반드시 2개 이상의 완전한 문장으로 구성된 "문단" 단위여야 합니다. 문장 하나만 있는 단락(=사실상 문장 배열) 절대 금지.
+5. 각 단락의 문장은 원본 그대로 유지합니다.
+6. 학생이 올바른 순서를 찾아 씁니다.
 
-출력 형식 (순수 JSON만):
+출력 형식 (순수 JSON만, shuffled_paragraphs는 정확히 3개):
 {
-  "fixed_paragraph": "첫 번째 단락 원문 (변형 금지)",
+  "fixed_paragraph": "첫 번째 단락 원문 (2문장 이상, 변형 금지)",
   "shuffled_paragraphs": [
-    { "label": "A", "text": "단락 원문" },
-    { "label": "B", "text": "단락 원문" },
-    { "label": "C", "text": "단락 원문" }
+    { "label": "A", "text": "단락 원문 (2문장 이상)" },
+    { "label": "B", "text": "단락 원문 (2문장 이상)" },
+    { "label": "C", "text": "단락 원문 (2문장 이상)" }
   ],
   "answer_key": "올바른 순서: (B) - (C) - (A)"
 }`;
@@ -1019,14 +1020,24 @@ export async function POST(request: Request) {
 
       // paragraph_order: shuffled_paragraphs 표시 순서 강제 셔플 (AI가 순서대로 반환하는 문제 방지)
       if (type === 'paragraph_order' && Array.isArray(parsed.shuffled_paragraphs)) {
-        const arr = parsed.shuffled_paragraphs as Array<{label: string; text: string}>;
+        let arr = parsed.shuffled_paragraphs as Array<{label: string; text: string}>;
+        // (A)(B)(C) 3개로 고정 — AI가 지시를 무시하고 (D)(E)까지 더 잘게 쪼개 반환하면
+        // 넘치는 뒷부분을 마지막 단락에 이어붙여 정확히 3개로 맞춘다.
+        if (arr.length > 3) {
+          const merged = arr.slice(2).map(p => p.text).join(' ');
+          arr = [...arr.slice(0, 2), { label: arr[2].label, text: merged }];
+          // 병합으로 사라진 (D)(E) 등의 레이블이 answer_key 문자열에 남아있으면 제거한다.
+          if (typeof parsed.answer_key === 'string') {
+            parsed.answer_key = (parsed.answer_key as string).replace(/\s*-?\s*\([D-Z]\)/gi, '');
+          }
+        }
         if (arr.length >= 2) {
           for (let i = arr.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
             [arr[i], arr[j]] = [arr[j], arr[i]];
           }
-          parsed.shuffled_paragraphs = arr;
         }
+        parsed.shuffled_paragraphs = arr;
       }
 
       // sentence_arrange: shuffled_sentences 표시 순서 강제 셔플 (동일한 이유)

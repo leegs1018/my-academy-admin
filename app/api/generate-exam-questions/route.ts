@@ -18,6 +18,7 @@ export interface ExamQuestion {
   choice_translations?: string[]; // choices와 같은 순서의 선지 한글 번역 (symbol-only 유형은 생략)
   answer: number;
   explanation: string;
+  summary_translation?: string; // summary 유형 전용 — (A)(B)가 정답으로 채워진 완성 요약문의 한글 번역
 }
 
 // 선지가 ①~⑤ 같은 기호/구조 표기일 뿐 실제 영어 문장이 아닌 유형 — 번역 대상에서 제외.
@@ -1260,7 +1261,8 @@ ${selectedRules}
   ],
   "choice_translations": ["선지1 한글 번역", "선지2 한글 번역", "선지3 한글 번역", "선지4 한글 번역", "선지5 한글 번역"],
   "answer": 정답번호,
-  "explanation": "한글로 정답 근거와 오답 이유만 간결하게 설명 (3~5문장 이내)"
+  "explanation": "한글로 정답 근거와 오답 이유만 간결하게 설명 (3~5문장 이내)",
+  "summary_translation": "summary 유형만 포함 — (A)(B)에 정답 선지 내용을 채운 완성된 요약문 전체를 자연스러운 한글로 번역 (다른 유형은 키 자체 생략)"
 }
 
 [선지 text 필드 절대 규칙]
@@ -1272,6 +1274,10 @@ ${selectedRules}
 [choice_translations 필드 규칙]
 - flow, sentence_order, sentence_insertion 유형: choices가 기호/구조 표기일 뿐이므로 choice_translations 키 자체를 생략한다.
 - 그 외 모든 유형: choices와 정확히 같은 개수(5개), 같은 순서로 각 선지의 자연스러운 한글 번역을 작성한다. vocab_paraphrase/grammar처럼 선지가 "① word" 형식이면 그 단어의 뜻만 번역한다.
+
+[summary_translation 필드 규칙]
+- summary 유형에서만 포함하고, 그 외 유형은 키 자체를 생략한다.
+- question_text의 요약문에서 (A)(B) 빈칸을 정답 선지("(A) ... --- (B) ...")의 내용으로 채운 "완성된 요약문 전체 문장"을 번역 대상으로 한다 (빈칸이 남은 문장을 번역하지 말 것).
 
 [explanation 필드 규칙 — 반드시 준수]
 - explanation에는 지문 번역이나 지문 내용을 다시 옮겨 적지 않는다. "정답이 ~이유"와 "오답이 아닌 이유"만 간결하게(3~5문장) 한글로 설명한다.
@@ -2153,6 +2159,8 @@ export async function POST(request: Request) {
         // symbol-only 유형은 choices가 번역 대상이 아니므로, 혹시 AI가 지시를 무시하고
         // choice_translations를 끼워 넣었더라도 제거해 PDF에 어색하게 노출되지 않게 한다.
         if (SYMBOL_ONLY_CHOICE_TYPES.has(questionType)) delete q!.choice_translations;
+        // summary_translation은 summary 유형 전용 필드 — 다른 유형에 잘못 포함됐다면 제거.
+        if (questionType !== 'summary') delete q!.summary_translation;
 
         succeeded = true;
         return q;
