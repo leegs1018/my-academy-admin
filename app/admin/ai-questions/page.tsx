@@ -31,7 +31,6 @@ interface ExamQuestion {
   choice_translations?: string[];
   answer: number;
   explanation: string;
-  passage_translation?: string;
   _passageText?: string;
   _passageNumber?: number;
   // 모의고사 탭에서 서로 다른 시험을 섞어 선택한 경우, 그룹 헤더에 지문 순번 대신
@@ -780,23 +779,10 @@ async function buildAnswerPdfBlob(questions: ExamQuestion[], title: string): Pro
   // Answer blocks per question
   // html 문자열 조립은 순수 동기 작업이라 먼저 모두 만들고,
   // 비용이 큰 렌더링(toJpeg 캡처)만 병렬로 실행한 뒤 순서대로 배치한다.
-  // 같은 지문을 쓰는 문제가 연달아 나올 때는 지문 번역을 매번 반복하지 않고 한 번만 보여준다.
-  let lastPassageTranslation = '';
   const answerHtmls = questions.map((q, i) => {
     const typeLabel = TYPE_LABEL_MAP[q.type] || q.type;
-    const answerCircle = (q.type === 'grammar' || q.type === 'vocab_paraphrase' || q.type === 'flow')
-      ? CIRCLE_NUMS[q.answer - 1]
-      : `${q.answer}번`;
 
     let html = '';
-
-    if (q.passage_translation && q.passage_translation !== lastPassageTranslation) {
-      lastPassageTranslation = q.passage_translation;
-      html += `<div style="border:1px solid #e2e8f0;border-radius:4px;padding:6px 8px;margin-bottom:6px;background:#fff;">`;
-      html += `<p style="font-size:9px;font-weight:900;color:#94a3b8;margin:0 0 3px;">[지문 번역]</p>`;
-      html += `<p style="font-size:9px;color:#334155;line-height:1.6;margin:0;">${esc(q.passage_translation)}</p>`;
-      html += `</div>`;
-    }
 
     html += `<div style="border-left:3px solid #4338ca;padding:6px 8px;border-radius:0 4px 4px 0;background:#fafafa;">`;
     html += `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">`;
@@ -804,7 +790,7 @@ async function buildAnswerPdfBlob(questions: ExamQuestion[], title: string): Pro
     html += `<span style="font-size:11px;font-weight:900;color:#1e293b;">${i + 1}번</span>`;
     html += `<span style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:3px;background:#e0e7ff;color:#4338ca;">${esc(typeLabel)}</span>`;
     html += `</div>`;
-    html += `<span style="font-size:11px;font-weight:900;color:#7c3aed;">정답 ${answerCircle}</span>`;
+    html += `<span style="font-size:11px;font-weight:900;color:#7c3aed;">정답 ${q.answer}번</span>`;
     html += `</div>`;
 
     if (q.type === 'summary') {
@@ -3314,7 +3300,7 @@ function AiQuestionsContent() {
                   <div key={d.id} className="flex items-center justify-between gap-3 bg-white border border-red-100 rounded-xl px-3 py-2">
                     <div className="text-xs font-bold text-slate-600">
                       <span className="font-black text-slate-800">{d.source === 'mock' ? '모의고사' : '직접입력'}</span>
-                      {' · '}{d.question_count}문제 · {d.question_types.join(', ')}
+                      {' · '}{d.question_count}문제 · {d.question_types.map(t => TYPE_LABEL_MAP[t] ?? t).join(', ')}
                       {d.source === 'mock' && d.mock_meta && ` · ${d.mock_meta.year}년 ${d.mock_meta.institution} ${d.mock_meta.numbers.join('·')}번`}
                       <span className="text-slate-400"> · {new Date(d.created_at).toLocaleString('ko-KR')}</span>
                     </div>
@@ -3432,11 +3418,29 @@ function AiQuestionsContent() {
                         <p className="text-xs text-slate-500 mt-0.5">{(item.question_numbers ?? []).join('·')}번</p>
                       </div>
                     )}
-                    <div className="flex flex-wrap gap-1">
-                      {(item.question_types || []).map(type => {
-                        const opt = QUESTION_TYPE_OPTIONS.find(o => o.key === type);
-                        return <span key={type} className={`text-[10px] font-black px-1.5 py-0.5 rounded border ${opt?.color ?? 'bg-gray-100 text-gray-600 border-gray-200'}`}>{opt?.label ?? type}</span>;
-                      })}
+                    <div className="relative group inline-block">
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {(() => {
+                          const types = item.question_types || [];
+                          const firstOpt = QUESTION_TYPE_OPTIONS.find(o => o.key === types[0]);
+                          return types[0] ? (
+                            <span className={`text-[10px] font-black px-1.5 py-0.5 rounded border ${firstOpt?.color ?? 'bg-gray-100 text-gray-600 border-gray-200'}`}>{firstOpt?.label ?? types[0]}</span>
+                          ) : null;
+                        })()}
+                        {(item.question_types || []).length > 1 && (
+                          <span className="text-[10px] font-black px-1.5 py-0.5 rounded border bg-gray-50 text-gray-500 border-gray-200 cursor-default">
+                            외 {(item.question_types || []).length - 1}
+                          </span>
+                        )}
+                      </div>
+                      {(item.question_types || []).length > 1 && (
+                        <div className="hidden group-hover:flex absolute z-10 top-full left-0 mt-1 flex-wrap gap-1 bg-white border border-gray-200 rounded-lg shadow-lg p-2 w-max max-w-xs">
+                          {(item.question_types || []).map(type => {
+                            const opt = QUESTION_TYPE_OPTIONS.find(o => o.key === type);
+                            return <span key={type} className={`text-[10px] font-black px-1.5 py-0.5 rounded border ${opt?.color ?? 'bg-gray-100 text-gray-600 border-gray-200'}`}>{opt?.label ?? type}</span>;
+                          })}
+                        </div>
+                      )}
                     </div>
                     <span className={`text-xs font-black px-2 py-1 rounded-full text-center ${diffMap[diffVal] ?? 'bg-slate-100 text-slate-600'}`}>{diffVal || '-'}</span>
                     <div className="flex justify-center">

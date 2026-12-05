@@ -18,7 +18,6 @@ export interface ExamQuestion {
   choice_translations?: string[]; // choices와 같은 순서의 선지 한글 번역 (symbol-only 유형은 생략)
   answer: number;
   explanation: string;
-  passage_translation?: string; // 원문 지문 한글 번역 — 같은 지문을 쓰는 질문 전체에 동일하게 부여됨
 }
 
 // 선지가 ①~⑤ 같은 기호/구조 표기일 뿐 실제 영어 문장이 아닌 유형 — 번역 대상에서 제외.
@@ -1276,7 +1275,6 @@ ${selectedRules}
 
 [explanation 필드 규칙 — 반드시 준수]
 - explanation에는 지문 번역이나 지문 내용을 다시 옮겨 적지 않는다. "정답이 ~이유"와 "오답이 아닌 이유"만 간결하게(3~5문장) 한글로 설명한다.
-- 지문 번역은 explanation이 아니라 별도로 passage_translation 필드(아래 공통 안내 참고)에서 처리하므로, explanation에서 중복하지 않는다.
 
 반드시 요청된 유형 순서대로 questions 배열에 포함하라. 요청되지 않은 유형은 생성하지 마라.${targetAnswer != null ? `
 
@@ -1568,25 +1566,6 @@ ${text}
   const result = res.choices[0]?.message?.content?.trim();
   if (!result) throw new Error('변형 지문 생성 실패');
   return result;
-}
-
-// 원문 지문을 한 번만 번역해서 같은 지문을 쓰는 모든 문제에 동일하게 붙인다 —
-// 유형별로 각각 번역을 시키면 유형 수만큼 중복 생성되어 비용·시간이 낭비된다.
-async function translatePassage(client: OpenAI, text: string): Promise<string> {
-  try {
-    const res = await client.chat.completions.create({
-      model: 'gpt-5.1',
-      max_completion_tokens: 2000,
-      messages: [{
-        role: 'user',
-        content: `다음 영어 지문을 자연스러운 한글로 번역하라. 번역문만 출력하고 다른 설명·제목·따옴표는 추가하지 마라.\n\n${text}`,
-      }],
-    });
-    return res.choices[0]?.message?.content?.trim() ?? '';
-  } catch (e) {
-    console.error('[translatePassage] 번역 실패:', e);
-    return '';
-  }
 }
 
 export async function POST(request: Request) {
@@ -2183,8 +2162,6 @@ export async function POST(request: Request) {
     };
 
     // 유형 병렬 실행 + 유형 내 count도 병렬 실행 (순차 실행 시 타임아웃 방지)
-    // 지문 번역은 유형 생성과 동시에(병렬로) 한 번만 진행해 지연 시간을 늘리지 않는다.
-    const passageTranslationPromise = translatePassage(client, text);
     const shortfalls: { type: string; label: string; requested: number; generated: number }[] = [];
     const allResults = await Promise.all(
       enabledConfigs.map(async (cfg) => {
@@ -2201,10 +2178,6 @@ export async function POST(request: Request) {
       })
     );
     const questions = allResults.flat();
-    if (questions.length > 0) {
-      const passageTranslation = await passageTranslationPromise;
-      for (const q of questions) q.passage_translation = passageTranslation;
-    }
 
     // 일부 유형이 끝까지 생성 실패했다면, 생성되지 않은 개수만큼 CON을 환불한다
     // (실패해도 요청 시점에 전체 비용이 이미 차감돼 있으므로, 못 받은 만큼 돌려줘야 함).

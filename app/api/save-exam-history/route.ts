@@ -21,7 +21,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: '인증에 실패했습니다.' }, { status: 401 });
     }
 
-    const { questionPdfPath, answerPdfPath, title, passageExcerpt, passageFull, questionTypes, difficulty, draftId } =
+    const { questionPdfPath, answerPdfPath, title, passageExcerpt, passageFull, questionTypes, difficulty, draftIds } =
       await request.json() as {
         questionPdfPath: string;
         answerPdfPath?: string | null;
@@ -30,7 +30,7 @@ export async function POST(request: Request) {
         passageFull: string;
         questionTypes: string[];
         difficulty?: string;
-        draftId?: string | null;
+        draftIds?: string[];
       };
 
     if (!questionPdfPath) {
@@ -54,7 +54,7 @@ export async function POST(request: Request) {
     }
 
     // 이력 저장이 끝났으니 서버측 임시 백업은 더 이상 필요 없다 — 실패해도 치명적이지 않으므로 await하지 않는다.
-    if (draftId) void adminClient.from('generated_question_drafts').delete().eq('id', draftId).eq('academy_id', user.id);
+    if (draftIds && draftIds.length > 0) void adminClient.from('generated_question_drafts').delete().in('id', draftIds).eq('academy_id', user.id);
 
     return NextResponse.json({ success: true, id: insertData?.id, question_pdf_path: questionPdfPath });
   } catch (error) {

@@ -8,6 +8,7 @@ import { useProgressSimulator } from '@/lib/useProgressSimulator';
 import ProgressBar from '@/components/ProgressBar';
 import { trackEvent } from '@/lib/trackEvent';
 import { notifyConBalanceChanged } from '@/lib/conBalance';
+import { generateId } from '@/lib/uuid';
 
 // ─── types ────────────────────────────────────────────────────────────────────
 
@@ -3152,6 +3153,14 @@ export default function WorkbookPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
 
+  // 생성은 됐지만 이력 저장까지 끝나지 못하고 서버에 남아있는 임시 백업(복구 가능 목록)
+  interface RecoverableWorkbookDraft {
+    batch_id: string; source: string; mock_meta: unknown;
+    question_types: string[]; passage_count: number; difficulty: string | null; created_at: string; ids: string[];
+  }
+  const [recoverableWorkbookDrafts, setRecoverableWorkbookDrafts] = useState<RecoverableWorkbookDraft[]>([]);
+  const [recoveringBatchId, setRecoveringBatchId] = useState<string | null>(null);
+
   // 인라인 편집 (결과 화면에서 바로 수정)
   const [isEditingResult, setIsEditingResult] = useState(false);
   const [editRawMode, setEditRawMode] = useState(false);
@@ -3298,6 +3307,9 @@ export default function WorkbookPage() {
 
     const typesArray = [...selectedTypes];
     const genStartedAt = Date.now();
+    // 한 번의 "생성" 클릭에서 유형별로 나가는 여러 API 호출(서버측 임시 백업)을 하나의
+    // 묶음으로 추적하기 위한 id — 복구 목록에 한 건으로 표시하고 한 번에 정리하는 데 쓴다.
+    const batchId = generateId();
     trackEvent('generation_clicked', { page: 'vocab-choice', types: typesArray.length, passages: passageTexts.length });
     setGenerating(true);
     setAllResults([]);
@@ -3314,7 +3326,7 @@ export default function WorkbookPage() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              passages: passageTexts, type, tab: activeTab, difficulty, academy_id: session.user.id,
+              passages: passageTexts, type, tab: activeTab, difficulty, academy_id: session.user.id, batchId,
               // items: 지문별 "연도+시험명 번호" 라벨 — 여러 시험을 섞어 선택해도 CON
               // 차감 내역에 각 지문이 어느 시험 것인지 정확히 남도록 함.
               ...(activeTab === 'mock' ? { mockMeta: { items: sortedSelectedNumbers.map(k => { const p = parseMockKey(k); return `${mockExamLabel(p.year, p.institution)} ${p.num}번`; }) } } : {}),
@@ -3346,7 +3358,7 @@ export default function WorkbookPage() {
         trackEvent('generation_completed', { page: 'vocab-choice', types: savedResults.length, durationMs: Date.now() - genStartedAt });
         notifyConBalanceChanged();
         const title = activeTab === 'input' ? inputTitle : mockTitle;
-        setTimeout(() => autoSaveWorkbook(passageTexts, title, savedResults), 3000);
+        setTimeout(() => autoSaveWorkbook(passageTexts, title, savedResults, batchId), 3000);
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : '오류가 발생했습니다.';
@@ -3358,9 +3370,25 @@ export default function WorkbookPage() {
     }
   };
 
-  const autoSaveWorkbook = async (passageTexts: string[], title: string, savedResults: TypeResult[]) => {
-    if (!session) return;
+  const autoSaveWorkbook = async (
+    passageTexts: string[], title: string, savedResults: TypeResult[], batchId?: string,
+    sourceOverride?: 'input' | 'mock', mockKeysOverride?: string[], attempt = 1
+  ): Promise<boolean> => {
+    if (!session) return false;
     setHistorySaveStatus('saving');
+    const source = sourceOverride ?? (activeTab === 'input' ? 'input' : 'mock');
+    const mockKeys = mockKeysOverride ?? sortedSelectedNumbers;
+    // 일시적 오류(네트워크 끊김 등)는 사용자가 알아채기 전에 자동으로 한 번 더 재시도한다.
+    // 그래도 실패하면 서버측 백업(batchId)이 남아있으므로 "생성 이력" 탭에서 복구 가능하다.
+    const fail = async (): Promise<boolean> => {
+      if (attempt < 2) {
+        await new Promise(r => setTimeout(r, 1500));
+        return autoSaveWorkbook(passageTexts, title, savedResults, batchId, source, mockKeys, attempt + 1);
+      }
+      setHistorySaveStatus('error');
+      setTimeout(() => setHistorySaveStatus(s => s === 'error' ? 'idle' : s), 5000);
+      return false;
+    };
     const toBase64 = (b: Blob) => new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve((reader.result as string).split(',')[1]);
@@ -3399,11 +3427,11 @@ export default function WorkbookPage() {
               title: title || null,
               passageExcerpt: passageFull.slice(0, 100),
               passageFull,
-              sourceType: activeTab === 'input' ? 'input' : 'mock',
-              year: activeTab === 'mock' && sortedSelectedNumbers[pi] ? parseInt(parseMockKey(sortedSelectedNumbers[pi]).year) || null : null,
-              grade: activeTab === 'mock' ? parseMockKey(sortedSelectedNumbers[pi] || '').grade || null : null,
-              institution: activeTab === 'mock' ? parseMockKey(sortedSelectedNumbers[pi] || '').institution || null : null,
-              questionNumber: activeTab === 'mock' ? parseInt(parseMockKey(sortedSelectedNumbers[pi] || '').num || '0') || null : null,
+              sourceType: source,
+              year: source === 'mock' && mockKeys[pi] ? parseInt(parseMockKey(mockKeys[pi]).year) || null : null,
+              grade: source === 'mock' ? parseMockKey(mockKeys[pi] || '').grade || null : null,
+              institution: source === 'mock' ? parseMockKey(mockKeys[pi] || '').institution || null : null,
+              questionNumber: source === 'mock' ? parseInt(parseMockKey(mockKeys[pi] || '').num || '0') || null : null,
               difficulty,
             }),
           }).then(async saveRes => {
@@ -3417,13 +3445,20 @@ export default function WorkbookPage() {
       // 캡처는 이미 전부 끝났고, 백그라운드에서 돌던 업로드들이 다 끝날 때까지만 기다린다.
       const settled = await Promise.allSettled(uploadPromises);
       const firstFailed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-      if (firstFailed) throw firstFailed.reason;
+      if (firstFailed) { console.error('[workbook] auto-save failed:', firstFailed.reason); return fail(); }
       setHistorySaveStatus('done');
       setTimeout(() => setHistorySaveStatus(s => s === 'done' ? 'idle' : s), 3000);
+      // 이력 저장이 전부 끝났으니 서버측 임시 백업은 더 이상 필요 없다 —
+      // 실패해도 치명적이지 않으므로(30일 뒤 자동 정리됨) await하지 않는다.
+      if (batchId) {
+        void fetch(`/api/workbook-drafts?batchId=${encodeURIComponent(batchId)}`, {
+          method: 'DELETE', headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+      }
+      return true;
     } catch (e) {
       console.error('[workbook] auto-save failed:', e);
-      setHistorySaveStatus('error');
-      setTimeout(() => setHistorySaveStatus(s => s === 'error' ? 'idle' : s), 5000);
+      return fail();
     }
   };
 
@@ -3628,7 +3663,69 @@ export default function WorkbookPage() {
     }
   }, [session, searchDate, searchQuery]);
 
-  useEffect(() => { if (activeTab === 'history' && session) fetchHistory(); }, [activeTab, session, fetchHistory]);
+  // 생성은 됐지만 저장되지 못하고 남은 백업을 조회 — "다시 저장"으로 AI 재호출 없이 복구 가능.
+  const fetchRecoverableWorkbookDrafts = useCallback(async () => {
+    if (!session) return;
+    try {
+      const res = await fetch('/api/workbook-drafts', { headers: { Authorization: `Bearer ${session.access_token}` } });
+      const json = await res.json() as { drafts?: RecoverableWorkbookDraft[] };
+      if (res.ok) setRecoverableWorkbookDrafts(json.drafts ?? []);
+    } catch { /* 복구 목록은 조회 실패해도 이력 조회 자체에는 영향 없음 */ }
+  }, [session]);
+
+  const dismissRecoverableWorkbookDraft = useCallback(async (batch: RecoverableWorkbookDraft) => {
+    if (!session) return;
+    if (!confirm('이 미저장 문제를 삭제할까요? 삭제하면 복구할 수 없습니다.')) return;
+    try {
+      await fetch(`/api/workbook-drafts?ids=${batch.ids.join(',')}`, { method: 'DELETE', headers: { Authorization: `Bearer ${session.access_token}` } });
+      setRecoverableWorkbookDrafts(prev => prev.filter(d => d.batch_id !== batch.batch_id));
+    } catch { /* ignore */ }
+  }, [session]);
+
+  const recoverWorkbookDraft = useCallback(async (batch: RecoverableWorkbookDraft) => {
+    if (!session) return;
+    setRecoveringBatchId(batch.batch_id);
+    try {
+      const detailRes = await fetch('/api/workbook-drafts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ ids: batch.ids }),
+      });
+      const detailJson = await detailRes.json() as {
+        drafts?: Array<{ id: string; type: WorkbookType; passages: string[]; results: WorkbookResult[]; mock_meta: { items?: string[] } | null }>;
+        error?: string;
+      };
+      if (!detailRes.ok || !detailJson.drafts || detailJson.drafts.length === 0) {
+        alert(detailJson.error || '백업을 불러오지 못했습니다.');
+        return;
+      }
+      const rows = detailJson.drafts;
+      const recoveredResults: TypeResult[] = rows.map(r => ({ type: r.type, results: r.results }));
+      const passageTexts = rows[0].passages ?? [];
+      const mockKeys = batch.source === 'mock' ? (rows[0].mock_meta?.items ?? []) : [];
+
+      // 복구용 PDF를 그릴 수 있도록 숨김 렌더 영역에 결과를 반영 — 실제 DOM에 그려진 뒤에야
+      // captureAllToPdf로 캡처할 수 있으므로 약간의 렌더 대기 시간을 둔다.
+      setAllResults(recoveredResults);
+      await new Promise(r => setTimeout(r, 800));
+      const ok = await autoSaveWorkbook(passageTexts, '', recoveredResults, batch.batch_id, batch.source as 'input' | 'mock', mockKeys);
+      if (!ok) { alert('저장에 실패했습니다. 잠시 후 다시 시도해주세요.'); return; }
+
+      alert('✅ 저장 완료! 생성 이력에서 확인하실 수 있습니다.');
+      setRecoverableWorkbookDrafts(prev => prev.filter(d => d.batch_id !== batch.batch_id));
+      fetchHistory();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : '복구 중 오류가 발생했습니다.');
+    } finally {
+      setRecoveringBatchId(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, fetchHistory]);
+
+  useEffect(() => {
+    if (activeTab === 'history' && session) { fetchHistory(); fetchRecoverableWorkbookDrafts(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, session, fetchHistory]);
 
   const downloadFromHistory = async (pdfPath: string, filename: string) => {
     if (!session) return;
@@ -4273,6 +4370,46 @@ export default function WorkbookPage() {
             <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-xs font-bold text-amber-700">
               생성 이력은 생성일로부터 30일 후 자동 삭제됩니다.
             </div>
+
+            {/* 복구 가능한 미저장 문제 */}
+            {recoverableWorkbookDrafts.length > 0 && (
+              <div className="bg-red-50 border border-red-200 rounded-2xl p-4 space-y-3">
+                <p className="text-sm font-black text-red-700">
+                  ⚠️ 생성은 됐지만 이력에 저장되지 못한 문제가 {recoverableWorkbookDrafts.length}건 있습니다
+                </p>
+                <p className="text-xs font-bold text-red-500">
+                  생성 도중 저장이 실패했던 결과입니다. AI를 다시 호출하지 않으니 CON 재차감 없이 그대로 저장할 수 있습니다.
+                </p>
+                <div className="space-y-2">
+                  {recoverableWorkbookDrafts.map(d => (
+                    <div key={d.batch_id} className="flex items-center justify-between gap-3 bg-white border border-red-100 rounded-xl px-3 py-2">
+                      <div className="text-xs font-bold text-slate-600">
+                        <span className="font-black text-slate-800">{d.source === 'mock' ? '모의고사' : '직접입력'}</span>
+                        {' · '}{d.passage_count}지문 · {d.question_types.map(t => TYPE_LABELS[t as WorkbookType] ?? t).join(', ')}
+                        <span className="text-slate-400"> · {new Date(d.created_at).toLocaleString('ko-KR')}</span>
+                      </div>
+                      <div className="flex gap-2 flex-shrink-0">
+                        <button
+                          onClick={() => recoverWorkbookDraft(d)}
+                          disabled={recoveringBatchId === d.batch_id}
+                          className="px-3 py-1.5 text-xs font-black bg-red-600 hover:bg-red-700 text-white rounded-lg transition-all disabled:opacity-50"
+                        >
+                          {recoveringBatchId === d.batch_id ? '저장 중...' : '💾 지금 저장'}
+                        </button>
+                        <button
+                          onClick={() => dismissRecoverableWorkbookDraft(d)}
+                          disabled={recoveringBatchId === d.batch_id}
+                          className="px-3 py-1.5 text-xs font-black bg-slate-100 hover:bg-slate-200 text-slate-500 rounded-lg transition-all disabled:opacity-50"
+                        >
+                          삭제
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex flex-wrap gap-3 items-end">
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-black text-slate-500">날짜</label>

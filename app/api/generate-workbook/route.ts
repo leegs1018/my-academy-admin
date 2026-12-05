@@ -900,7 +900,7 @@ function redistributeVocabAnswers(passage: string, answerKey: string): string {
 
 export async function POST(request: Request) {
   try {
-    const { passages, type, tab, difficulty, academy_id, mockMeta } = await request.json() as {
+    const { passages, type, tab, difficulty, academy_id, mockMeta, batchId } = await request.json() as {
       passages: string[];
       type: WorkbookType;
       tab?: 'input' | 'mock';
@@ -909,6 +909,10 @@ export async function POST(request: Request) {
       // items: 지문별 "연도+시험명 번호" 표시용 라벨 (예: "23년9월 18번") — 서로 다른
       // 회차를 섞어 선택해도 각 지문이 어느 시험 것인지 CON 차감 내역에 정확히 남도록 함.
       mockMeta?: { items: string[] } | { year: string; grade: string; institution: string; numbers: string[] };
+      // 한 번의 "생성" 클릭에서 유형별로 나가는 여러 API 호출을 하나의 묶음으로 추적하기
+      // 위한 id — 서버측 임시 백업(generated_workbook_drafts)을 유형 단위가 아니라
+      // 생성 세션 단위로 복구 목록에 보여주고 한 번에 정리하기 위해 사용한다.
+      batchId?: string;
     };
     const featureKey = `${(tab ?? 'input') === 'input' ? 'wb_direct' : 'wb_mock'}_${type}`;
 
@@ -1059,7 +1063,30 @@ export async function POST(request: Request) {
       results.push({ ...parsed, _original_text: text.trim() });
     }
 
-    return NextResponse.json({ success: true, type, results });
+    // 생성된 결과를 서버에 임시 백업해둔다 — 클라이언트가 PDF를 만들어 이력에 저장하는
+    // 다음 단계에서 실패(탭 종료·네트워크 오류 등)해도, 여기 저장된 원본으로 AI를 다시
+    // 호출하지 않고(=CON 재차감 없이) PDF 저장만 재시도할 수 있게 하기 위함이다.
+    let draftId: string | null = null;
+    if (academy_id && results.length > 0) {
+      try {
+        const dbDraft = createAdminClient();
+        const { data: draftRow } = await dbDraft.from('generated_workbook_drafts').insert({
+          academy_id,
+          batch_id: batchId ?? null,
+          source: (tab ?? 'input') === 'mock' ? 'mock' : 'input',
+          type,
+          passages: validPassages,
+          mock_meta: (tab ?? 'input') === 'mock' ? (mockMeta ?? null) : null,
+          results,
+          difficulty: diff,
+        }).select('id').single();
+        draftId = draftRow?.id ?? null;
+      } catch (draftErr) {
+        console.error('[generate-workbook] 임시 백업 저장 오류:', draftErr);
+      }
+    }
+
+    return NextResponse.json({ success: true, type, results, draftId });
   } catch (error: unknown) {
     const e = error as Record<string, unknown>;
     const inner = e.error as Record<string, unknown> | null | undefined;

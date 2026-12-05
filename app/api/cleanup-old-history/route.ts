@@ -48,8 +48,18 @@ export async function POST() {
       await adminClient.from('mock_exam_question_history').delete().lt('created_at', cutoff);
     }
 
-    // generated_question_drafts — 30일 넘게 복구 안 된 임시 백업은 정리한다.
+    // vocab_choice_history (워크북 이력)
+    const { data: vcOld } = await adminClient
+      .from('vocab_choice_history').select('pdf_path, answer_pdf_path').lt('created_at', cutoff);
+    if (vcOld && vcOld.length > 0) {
+      const paths = vcOld.flatMap(r => [r.pdf_path, r.answer_pdf_path].filter(Boolean) as string[]);
+      if (paths.length > 0) await adminClient.storage.from('pdf-history').remove(paths);
+      await adminClient.from('vocab_choice_history').delete().lt('created_at', cutoff);
+    }
+
+    // generated_question_drafts / generated_workbook_drafts — 30일 넘게 복구 안 된 임시 백업은 정리한다.
     await adminClient.from('generated_question_drafts').delete().lt('created_at', cutoff);
+    await adminClient.from('generated_workbook_drafts').delete().lt('created_at', cutoff);
 
     return NextResponse.json({ success: true });
   } catch (error) {
