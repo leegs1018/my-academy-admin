@@ -15,9 +15,14 @@ export interface ExamQuestion {
   question_text: string;
   modified_passage?: string;
   choices: ExamChoice[];
+  choice_translations?: string[]; // choices와 같은 순서의 선지 한글 번역 (symbol-only 유형은 생략)
   answer: number;
   explanation: string;
+  passage_translation?: string; // 원문 지문 한글 번역 — 같은 지문을 쓰는 질문 전체에 동일하게 부여됨
 }
+
+// 선지가 ①~⑤ 같은 기호/구조 표기일 뿐 실제 영어 문장이 아닌 유형 — 번역 대상에서 제외.
+const SYMBOL_ONLY_CHOICE_TYPES = new Set(['flow', 'sentence_order', 'sentence_insertion']);
 
 const TYPE_LABELS: Record<string, string> = {
   topic_title:      '주제/제목 유형',
@@ -837,11 +842,11 @@ Step 1 분석 결과를 기반으로 실제 문제를 생성하라.
 - The irrelevant sentence must belong to the same academic topic field as the surrounding sentences.
 - The sentence should disrupt logical progression rather than introduce an obviously unrelated topic.
 
-${difficulty === 'b1' || difficulty === 'b2' ? `[B1/B2 변형 제한 — 최우선 적용]
-- 정답 문장(흐름과 관계 없는 1개 문장)만 새로 작성하여 삽입한다.
-- 나머지 4개 문장(①~⑤ 중 정답 제외)은 원문 지문의 문장을 최대한 그대로 가져온다. 과도한 rewriting 절대 금지.
-- intro 문장도 원문 앞 문장을 거의 그대로 사용한다.
-- 즉, 지문 전체를 변형하지 말고 오직 정답이 되는 삽입 문장 1개만 새로 설계한다.` : ''}
+[원문 보존 규칙 — 난이도 무관 최우선 적용]
+- 실제 수능 "흐름과 관계 없는 문장" 유형은 지문을 변형하지 않는다 — 이 유형도 동일하게 적용한다.
+- intro와 ①~⑤ 중 정답을 제외한 나머지 4개 문장은 전부 원문 지문의 문장을 그대로 가져와 배치한다. 어휘·어순·문장 구조를 바꾸는 rewriting은 절대 금지.
+- 오직 정답이 되는 1개 문장(흐름과 관계 없는 삽입 문장)만 새로 작성한다.
+- 즉, 지문 전체를 변형하지 말고 원문 문장 배치에 ①~⑤ 번호만 붙이고, 그 중 1곳에만 새로 지어낸 문장을 끼워 넣는 것이다.
 `,
 
   phrase_meaning: `
@@ -1130,6 +1135,7 @@ Transition markers alone are insufficient evidence.
 3. 제거된 문장이 있던 위치를 포함하여 문장 사이 5곳에 ①②③④⑤를 배치합니다.
 4. ①~⑤ 기호는 문장 사이에 넣습니다 (예: "문장A. ② 문장B.").
 5. 정답이 ①이나 ⑤에만 몰리지 않도록 합니다.
+6. ①~⑤는 반드시 지문 전체에 고르게 퍼뜨려 배치합니다 — ③④⑤처럼 번호 여러 개가 뒤쪽에 몰려서 그 사이에 문장이 거의 없는 배치는 절대 금지입니다. 각 번호와 번호 사이에는 반드시 온전한 문장이 최소 1개 이상 있어야 합니다.
 
 [question_text 형식]
 "주어진 문장이 들어가기에 가장 적절한 곳은?\\n\\n[주어진 문장]\\n{삽입할 문장 원문 그대로}"
@@ -1253,8 +1259,9 @@ ${selectedRules}
     {"number": 4, "text": "선지4"},
     {"number": 5, "text": "선지5"}
   ],
+  "choice_translations": ["선지1 한글 번역", "선지2 한글 번역", "선지3 한글 번역", "선지4 한글 번역", "선지5 한글 번역"],
   "answer": 정답번호,
-  "explanation": "한글로 정답 근거와 오답 이유 상세 설명"
+  "explanation": "한글로 정답 근거와 오답 이유만 간결하게 설명 (3~5문장 이내)"
 }
 
 [선지 text 필드 절대 규칙]
@@ -1262,6 +1269,14 @@ ${selectedRules}
 - sentence_order 유형: choices text 필드에 "① (A)-(B)-(C)" 형식 사용 (프롬프트 지정 형식 그대로).
 - sentence_insertion 유형: choices text 필드에 "①"~"⑤" 기호 단독 사용 (프롬프트 지정 형식 그대로).
 - 그 외 모든 유형(topic_title, fill_blank, phrase_meaning, summary, vocab_blank, content_match, content_mismatch): choices text 필드에 반드시 완전한 영어 명사구/절/문장을 작성할 것. ①②③④⑤ 기호만 있는 선지 절대 금지.
+
+[choice_translations 필드 규칙]
+- flow, sentence_order, sentence_insertion 유형: choices가 기호/구조 표기일 뿐이므로 choice_translations 키 자체를 생략한다.
+- 그 외 모든 유형: choices와 정확히 같은 개수(5개), 같은 순서로 각 선지의 자연스러운 한글 번역을 작성한다. vocab_paraphrase/grammar처럼 선지가 "① word" 형식이면 그 단어의 뜻만 번역한다.
+
+[explanation 필드 규칙 — 반드시 준수]
+- explanation에는 지문 번역이나 지문 내용을 다시 옮겨 적지 않는다. "정답이 ~이유"와 "오답이 아닌 이유"만 간결하게(3~5문장) 한글로 설명한다.
+- 지문 번역은 explanation이 아니라 별도로 passage_translation 필드(아래 공통 안내 참고)에서 처리하므로, explanation에서 중복하지 않는다.
 
 반드시 요청된 유형 순서대로 questions 배열에 포함하라. 요청되지 않은 유형은 생성하지 마라.${targetAnswer != null ? `
 
@@ -1531,6 +1546,49 @@ function logGenerationAttempt(questionType: string, model: string, attempts: num
   }
 }
 
+// "변형 지문으로" 선택 시, 원문을 그대로 쓰지 않고 어휘·표현을 바꿔쓴 새 지문을 만들어
+// 그걸 기준으로 문제를 생성한다 — 내용·논리 구조·길이는 원문과 동일하게 유지한다.
+async function transformPassageText(client: OpenAI, text: string): Promise<string> {
+  const res = await client.chat.completions.create({
+    model: 'gpt-5.1',
+    max_completion_tokens: 2000,
+    messages: [{
+      role: 'user',
+      content: `다음 영어 지문을 같은 주제·논리 구조·분량을 유지하면서 어휘와 표현만 바꿔 다시 써라(paraphrase).
+- 핵심 내용, 사실관계, 논리 전개 순서는 절대 바꾸지 말 것.
+- 원문과 동일한 문장 개수를 유지할 것(한 문장을 둘로 쪼개거나 여러 문장을 합치지 말 것).
+- 원문 단어를 최대한 다른 단어로 교체하되, 의미는 동일하게 유지할 것.
+- 변형된 영어 지문만 출력하고, 설명이나 따옴표는 추가하지 마라.
+
+=== 원문 ===
+${text}
+=== 원문 끝 ===`,
+    }],
+  });
+  const result = res.choices[0]?.message?.content?.trim();
+  if (!result) throw new Error('변형 지문 생성 실패');
+  return result;
+}
+
+// 원문 지문을 한 번만 번역해서 같은 지문을 쓰는 모든 문제에 동일하게 붙인다 —
+// 유형별로 각각 번역을 시키면 유형 수만큼 중복 생성되어 비용·시간이 낭비된다.
+async function translatePassage(client: OpenAI, text: string): Promise<string> {
+  try {
+    const res = await client.chat.completions.create({
+      model: 'gpt-5.1',
+      max_completion_tokens: 2000,
+      messages: [{
+        role: 'user',
+        content: `다음 영어 지문을 자연스러운 한글로 번역하라. 번역문만 출력하고 다른 설명·제목·따옴표는 추가하지 마라.\n\n${text}`,
+      }],
+    });
+    return res.choices[0]?.message?.content?.trim() ?? '';
+  } catch (e) {
+    console.error('[translatePassage] 번역 실패:', e);
+    return '';
+  }
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json() as {
@@ -1542,9 +1600,13 @@ export async function POST(request: Request) {
       academy_id?: string;
       feature_key?: string;
       mockMeta?: { year: string; grade: string; institution: string; numbers: string[] };
+      transformPassage?: boolean; // true면 원문 대신 변형 지문으로 문제를 생성 (추가 CON)
     };
 
-    const { text, academy_id } = body;
+    // 변형 지문 선택 시, 아래에서 실제 변형 생성 후 이 변수를 덮어써 이후 전체 파이프라인
+    // (문제 생성·지문 번역 등)이 변형된 지문을 기준으로 동작하게 한다.
+    let { text } = body;
+    const { academy_id } = body;
     const examFeatureKey = body.feature_key || 'ai_question_per_type';
     const isMockFeature = examFeatureKey === 'mock_exam_question_per_type';
     const examFeatureDesc = body.mockMeta
@@ -1571,12 +1633,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: '문제 유형을 최소 1개 선택해주세요.' }, { status: 400 });
     }
 
-    // CON 차감 — 유형별 단가 × 문제 수 합산
+    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });
+
+    // CON 차감 — 유형별 단가 × 문제 수 합산 (+ 변형 지문 선택 시 변형 단가 추가)
     // (일부 유형이 끝까지 생성 실패하면 아래에서 이 단가 맵으로 환불 금액을 계산한다)
     const pricePerTypeMap: Record<string, number> = {};
+    const wantsTransform = !!body.transformPassage;
+    let transformCost = 0;
     if (academy_id) {
       const isMock = examFeatureKey === 'mock_exam_question_per_type';
       const typePrefix = isMock ? 'mock_ai_type_' : 'ai_type_';
+      const transformKey = isMock ? 'mock_ai_type_passage_transform' : 'ai_type_passage_transform';
       const perTypeKeys = [...new Set(enabledConfigs.map(c => `${typePrefix}${c.type}`))];
 
       // 단가 일괄 조회
@@ -1584,7 +1651,7 @@ export async function POST(request: Request) {
       const { data: pricingRows } = await dbP
         .from('con_pricing')
         .select('feature_key, cost_per_use')
-        .in('feature_key', [...perTypeKeys, examFeatureKey, 'ai_question_per_type'])
+        .in('feature_key', [...perTypeKeys, examFeatureKey, 'ai_question_per_type', transformKey])
         .eq('is_active', true);
       const priceMap: Record<string, number> = {};
       for (const row of pricingRows ?? []) priceMap[(row as { feature_key: string }).feature_key] = (row as { cost_per_use: number }).cost_per_use;
@@ -1602,6 +1669,11 @@ export async function POST(request: Request) {
       const totalQuestions = enabledConfigs.reduce((s, c) => s + Math.max(1, Math.min(3, c.count)), 0);
       const avgPrice = totalQuestions > 0 ? Math.round(totalCost / totalQuestions) : 0;
 
+      if (wantsTransform) {
+        transformCost = priceMap[transformKey] ?? 15;
+        totalCost += transformCost;
+      }
+
       if (totalCost > 0) {
         const balance = await getConBalance(academy_id);
         if (balance < totalCost) {
@@ -1613,11 +1685,12 @@ export async function POST(request: Request) {
           }, { status: 402 });
         }
         const supabaseAdmin = createAdminClient();
+        const transformNote = wantsTransform ? ` + 변형 지문 ${transformCost}C` : '';
         const { error: deductError } = await supabaseAdmin.rpc('deduct_con', {
           p_academy_id: academy_id,
           p_amount: totalCost,
           p_feature_key: examFeatureKey,
-          p_description: `${examFeatureDesc} (${totalQuestions}문제 × ${avgPrice}C)`,
+          p_description: `${examFeatureDesc} (${totalQuestions}문제 × ${avgPrice}C${transformNote})`,
         });
         if (deductError) {
           if (deductError.message?.includes('INSUFFICIENT_CON')) {
@@ -1629,7 +1702,31 @@ export async function POST(request: Request) {
       }
     }
 
-    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });
+    // 변형 지문 선택 시, 이후 모든 생성(문제 유형·지문 번역 포함)이 변형된 지문을
+    // 기준으로 이뤄지도록 text 자체를 교체한다. 실패해도 생성 자체는 막지 않고
+    // 원문으로 진행하되, 이미 차감한 변형 비용만 환불한다.
+    if (wantsTransform) {
+      try {
+        text = await transformPassageText(client, text);
+      } catch (e) {
+        console.error('[generate-exam-questions] 변형 지문 생성 실패, 원문으로 진행:', e);
+        if (academy_id && transformCost > 0) {
+          try {
+            const dbRefund = createAdminClient();
+            await dbRefund.rpc('charge_con', {
+              p_academy_id: academy_id,
+              p_amount: transformCost,
+              p_description: '변형 지문 생성 실패분 환불',
+              p_created_by: 'system',
+              p_feature_key: examFeatureKey,
+              p_is_free: true,
+            });
+          } catch (refundErr) {
+            console.error('[generate-exam-questions] 변형 지문 환불 오류:', refundErr);
+          }
+        }
+      }
+    }
 
     const CIRCLES = ['①','②','③','④','⑤'];
 
@@ -1765,6 +1862,15 @@ export async function POST(request: Request) {
           const siOutOfOrder = siPositions.some((pos, i) => i > 0 && pos < siPositions[i - 1]);
           if (siOutOfOrder) {
             console.warn(`[sentence_insertion] 번호 순서 오류 (positions: ${siPositions.join(',')}) — 재시도 ${attempt + 1}`);
+            if (attempt < MAX_RETRIES) continue;
+            return null;
+          }
+          // ①~⑤가 서로 너무 가까이 붙어있으면(=사이에 실제 문장이 거의 없음) 뒤쪽 번호들이
+          // 한곳에 몰려 나오는 오류로 이어진다 — 번호 사이에 최소한의 문장 길이를 강제한다.
+          const MIN_GAP = 20;
+          const siTooClose = siPositions.some((pos, i) => i > 0 && pos - siPositions[i - 1] < MIN_GAP);
+          if (siTooClose) {
+            console.warn(`[sentence_insertion] 번호 간격 너무 좁음 (positions: ${siPositions.join(',')}) — 재시도 ${attempt + 1}`);
             if (attempt < MAX_RETRIES) continue;
             return null;
           }
@@ -2062,6 +2168,10 @@ export async function POST(request: Request) {
           }
         }
 
+        // symbol-only 유형은 choices가 번역 대상이 아니므로, 혹시 AI가 지시를 무시하고
+        // choice_translations를 끼워 넣었더라도 제거해 PDF에 어색하게 노출되지 않게 한다.
+        if (SYMBOL_ONLY_CHOICE_TYPES.has(questionType)) delete q!.choice_translations;
+
         succeeded = true;
         return q;
       }
@@ -2073,6 +2183,8 @@ export async function POST(request: Request) {
     };
 
     // 유형 병렬 실행 + 유형 내 count도 병렬 실행 (순차 실행 시 타임아웃 방지)
+    // 지문 번역은 유형 생성과 동시에(병렬로) 한 번만 진행해 지연 시간을 늘리지 않는다.
+    const passageTranslationPromise = translatePassage(client, text);
     const shortfalls: { type: string; label: string; requested: number; generated: number }[] = [];
     const allResults = await Promise.all(
       enabledConfigs.map(async (cfg) => {
@@ -2089,6 +2201,10 @@ export async function POST(request: Request) {
       })
     );
     const questions = allResults.flat();
+    if (questions.length > 0) {
+      const passageTranslation = await passageTranslationPromise;
+      for (const q of questions) q.passage_translation = passageTranslation;
+    }
 
     // 일부 유형이 끝까지 생성 실패했다면, 생성되지 않은 개수만큼 CON을 환불한다
     // (실패해도 요청 시점에 전체 비용이 이미 차감돼 있으므로, 못 받은 만큼 돌려줘야 함).
@@ -2137,7 +2253,9 @@ export async function POST(request: Request) {
       }
     }
 
-    return NextResponse.json({ success: true, questions, shortfalls, refunded, draftId });
+    // 변형 지문을 선택했다면 text가 변형된 지문으로 교체돼 있다 — 클라이언트가
+    // 미리보기/PDF에서 "원문"으로 보여줄 실제 지문을 알 수 있도록 함께 내려준다.
+    return NextResponse.json({ success: true, questions, shortfalls, refunded, draftId, usedText: text });
   } catch (error: unknown) {
     console.error('[generate-exam-questions] 오류:', error);
     let message = error instanceof Error ? error.message : '알 수 없는 오류가 발생했습니다.';

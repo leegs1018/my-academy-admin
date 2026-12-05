@@ -30,7 +30,7 @@ const WB_TYPE_LABELS: Record<string, string> = {
   vocab_choice: '어휘 고르기', vocab_fill: '어휘 채우기',
   grammar_choice: '어법 고르기', grammar_correct: '어법 고치기', grammar_correct_adv: '어법 고치기(심화)',
   combo_grammar_order: '어법 서술형 + 순서배열', combo_vocab_fill: '영작 서술형 + 어휘',
-  summary_sentence: '요약문 서술형', paragraph_order: '문단 배열', sentence_insertion: '문장 삽입',
+  summary_sentence: '요약문 서술형', paragraph_order: '문단 배열', sentence_arrange: '문장 배열', sentence_insertion: '문장 삽입',
   suneung_vocab_right: '적절한 어휘', suneung_vocab_wrong: '부적절한 어휘',
   suneung_grammar_right: '맞는 어법', suneung_grammar_wrong: '틀린 어법',
   combo_vocab_grammar: '어휘+어법', combo_grammar_insert: '어법+문장삽입',
@@ -56,7 +56,7 @@ const WB_DIRECT_KEYS = [
   'wb_direct_vocab_choice','wb_direct_vocab_fill',
   'wb_direct_grammar_choice','wb_direct_grammar_correct','wb_direct_grammar_correct_adv',
   'wb_direct_combo_grammar_order','wb_direct_combo_vocab_fill','wb_direct_summary_sentence',
-  'wb_direct_paragraph_order','wb_direct_sentence_insertion',
+  'wb_direct_paragraph_order','wb_direct_sentence_arrange','wb_direct_sentence_insertion',
   'wb_direct_suneung_vocab_right','wb_direct_suneung_vocab_wrong',
   'wb_direct_suneung_grammar_right','wb_direct_suneung_grammar_wrong',
   'wb_direct_combo_vocab_grammar','wb_direct_combo_grammar_insert',
@@ -67,7 +67,7 @@ const AI_DIRECT_KEYS = [
   'ai_type_topic_title','ai_type_grammar','ai_type_vocab_paraphrase',
   'ai_type_vocab_blank','ai_type_fill_blank','ai_type_summary',
   'ai_type_flow','ai_type_phrase_meaning','ai_type_sentence_order','ai_type_sentence_insertion',
-  'ai_type_content_match','ai_type_content_mismatch',
+  'ai_type_content_match','ai_type_content_mismatch','ai_type_passage_transform',
 ];
 const AI_MOCK_KEYS = AI_DIRECT_KEYS.map(k => k.replace('ai_type_', 'mock_ai_type_'));
 
@@ -76,6 +76,7 @@ const AI_QUESTION_TYPE_LABELS: Record<string, string> = {
   vocab_blank: '어휘 빈칸', fill_blank: '빈칸추론', summary: '요약문',
   flow: '글의 흐름', phrase_meaning: '함축 의미', sentence_order: '글의 순서',
   sentence_insertion: '문장 삽입', content_match: '내용 일치', content_mismatch: '내용 불일치',
+  passage_transform: '지문 변형 (선택 시 추가)',
 };
 const getQuestionTypeLabel = (k: string) => AI_QUESTION_TYPE_LABELS[k] ?? k;
 
@@ -105,6 +106,7 @@ const WB_TOKENS: Record<string, FeatureTokens> = {
   combo_vocab_fill:      T(800,  1200),  // 어휘+문장완성: passage + q1_choices + q2_items
   summary_sentence:      T(600,   400),  // 요약문 서술형: 짧은 요약문 + 빈칸 + answer_key
   paragraph_order:       T(600,   700),  // 문단 배열: fixed + shuffled × 3~4 + answer
+  sentence_arrange:      T(600,   700),  // 문장 배열: fixed + shuffled 문장 × 5~8 + answer
   sentence_insertion:    T(600,   500),  // 문장 삽입: insert_sentence + passage(①~⑤) + answer
   suneung_vocab_right:   T(650,   700),  // 수능 어휘(맞는): passage + choices × 5 + answer
   suneung_vocab_wrong:   T(650,   600),  // 수능 어휘(틀린): passage + answer_key
@@ -139,6 +141,7 @@ const FEATURE_TOKENS: Record<string, FeatureTokens> = {
   ai_type_sentence_insertion: T(1500, 1500),                       // 1단계
   ai_type_content_match:      T(1500, 1500),                       // 1단계
   ai_type_content_mismatch:   T(1500, 1500),                       // 1단계
+  ai_type_passage_transform:  T(1500, 1500),                       // 1단계 · 원문 paraphrase 1회
 
   // 실전 변형 모의고사 (모의고사 지문 약간 더 긺)
   mock_ai_type_topic_title:        T(1600, 1500),
@@ -153,6 +156,7 @@ const FEATURE_TOKENS: Record<string, FeatureTokens> = {
   mock_ai_type_sentence_insertion: T(1600, 1500),
   mock_ai_type_content_match:      T(1600, 1500),
   mock_ai_type_content_mismatch:   T(1600, 1500),
+  mock_ai_type_passage_transform:  T(1600, 1500),
 };
 
 // ─── 섹션 설정 ────────────────────────────────────────────────────────────────

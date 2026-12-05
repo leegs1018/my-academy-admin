@@ -28,8 +28,10 @@ interface ExamQuestion {
   question_text: string;
   modified_passage?: string;
   choices: ExamChoice[];
+  choice_translations?: string[];
   answer: number;
   explanation: string;
+  passage_translation?: string;
   _passageText?: string;
   _passageNumber?: number;
   // 모의고사 탭에서 서로 다른 시험을 섞어 선택한 경우, 그룹 헤더에 지문 순번 대신
@@ -92,18 +94,18 @@ const DIFF_OPTIONS = [
 ];
 
 const QUESTION_TYPE_OPTIONS: QuestionTypeOption[] = [
-  { key: 'topic_title',      label: '주제/제목 유형',         description: '글의 주제나 제목 파악',             color: 'bg-blue-100 text-blue-700 border-blue-200' },
-  { key: 'grammar',          label: '어법 유형',              description: '어법상 틀린 것 찾기 ①~⑤',           color: 'bg-green-100 text-green-700 border-green-200' },
-  { key: 'vocab_paraphrase', label: '어휘 - 낱말 쓰임 유형',  description: '문맥상 적절하지 않은 낱말 찾기',     color: 'bg-purple-100 text-purple-700 border-purple-200' },
-  { key: 'vocab_blank',      label: '어휘 (a)(b) 빈칸 유형', description: '두 빈칸에 알맞은 어휘 쌍',            color: 'bg-amber-100 text-amber-700 border-amber-200' },
-  { key: 'fill_blank',       label: '빈칸 추론 유형',         description: '핵심 빈칸에 들어갈 표현',             color: 'bg-rose-100 text-rose-700 border-rose-200' },
-  { key: 'summary',          label: '요약문 완성 유형',       description: '요약문의 (A)(B) 빈칸 완성',          color: 'bg-teal-100 text-teal-700 border-teal-200' },
-  { key: 'flow',             label: '흐름 유형',              description: '전체 흐름과 관계 없는 문장 찾기',    color: 'bg-cyan-100 text-cyan-700 border-cyan-200' },
-  { key: 'phrase_meaning',   label: '어구 의미 추론 유형',    description: '밑줄 어구의 문맥 속 의미 추론',      color: 'bg-orange-100 text-orange-700 border-orange-200' },
-  { key: 'sentence_order',     label: '순서 배열 유형',    description: '글의 순서로 가장 적절한 것은?',          color: 'bg-indigo-100 text-indigo-700 border-indigo-200' },
-  { key: 'sentence_insertion', label: '문장 삽입 유형',    description: '주어진 문장이 들어가기에 가장 적절한 곳', color: 'bg-violet-100 text-violet-700 border-violet-200' },
-  { key: 'content_match',      label: '내용 일치 유형',    description: '글의 내용과 일치하는 것 찾기',           color: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
+  { key: 'topic_title',        label: '주제/제목 유형',    description: '글의 주제나 제목 파악',                   color: 'bg-blue-100 text-blue-700 border-blue-200' },
+  { key: 'fill_blank',         label: '빈칸 추론 유형',    description: '핵심 빈칸에 들어갈 표현',                 color: 'bg-rose-100 text-rose-700 border-rose-200' },
+  { key: 'summary',            label: '요약문 완성 유형',  description: '요약문의 (A)(B) 빈칸 완성',               color: 'bg-teal-100 text-teal-700 border-teal-200' },
+  { key: 'phrase_meaning',     label: '어구 의미 추론 유형', description: '밑줄 어구의 문맥 속 의미 추론',          color: 'bg-orange-100 text-orange-700 border-orange-200' },
+  { key: 'content_match',      label: '내용 일치 유형',    description: '글의 내용과 일치하는 것 찾기',            color: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
   { key: 'content_mismatch',   label: '내용 불일치 유형',  description: '글의 내용과 일치하지 않는 것 찾기',       color: 'bg-red-100 text-red-700 border-red-200' },
+  { key: 'grammar',            label: '어법 유형',         description: '어법상 틀린 것 찾기 ①~⑤',               color: 'bg-green-100 text-green-700 border-green-200' },
+  { key: 'vocab_paraphrase',   label: '어휘 - 낱말 쓰임 유형', description: '문맥상 적절하지 않은 낱말 찾기',      color: 'bg-purple-100 text-purple-700 border-purple-200' },
+  { key: 'vocab_blank',        label: '어휘 (a)(b) 빈칸 유형', description: '두 빈칸에 알맞은 어휘 쌍',             color: 'bg-amber-100 text-amber-700 border-amber-200' },
+  { key: 'flow',               label: '흐름 유형',         description: '전체 흐름과 관계 없는 문장 찾기',         color: 'bg-cyan-100 text-cyan-700 border-cyan-200' },
+  { key: 'sentence_order',     label: '순서 배열 유형',    description: '글의 순서로 가장 적절한 것은?',           color: 'bg-indigo-100 text-indigo-700 border-indigo-200' },
+  { key: 'sentence_insertion', label: '문장 삽입 유형',    description: '주어진 문장이 들어가기에 가장 적절한 곳', color: 'bg-violet-100 text-violet-700 border-violet-200' },
 ];
 
 const TYPE_COLOR_MAP: Record<string, string> = {};
@@ -778,13 +780,25 @@ async function buildAnswerPdfBlob(questions: ExamQuestion[], title: string): Pro
   // Answer blocks per question
   // html 문자열 조립은 순수 동기 작업이라 먼저 모두 만들고,
   // 비용이 큰 렌더링(toJpeg 캡처)만 병렬로 실행한 뒤 순서대로 배치한다.
+  // 같은 지문을 쓰는 문제가 연달아 나올 때는 지문 번역을 매번 반복하지 않고 한 번만 보여준다.
+  let lastPassageTranslation = '';
   const answerHtmls = questions.map((q, i) => {
     const typeLabel = TYPE_LABEL_MAP[q.type] || q.type;
     const answerCircle = (q.type === 'grammar' || q.type === 'vocab_paraphrase' || q.type === 'flow')
       ? CIRCLE_NUMS[q.answer - 1]
       : `${q.answer}번`;
 
-    let html = `<div style="border-left:3px solid #4338ca;padding:6px 8px;border-radius:0 4px 4px 0;background:#fafafa;">`;
+    let html = '';
+
+    if (q.passage_translation && q.passage_translation !== lastPassageTranslation) {
+      lastPassageTranslation = q.passage_translation;
+      html += `<div style="border:1px solid #e2e8f0;border-radius:4px;padding:6px 8px;margin-bottom:6px;background:#fff;">`;
+      html += `<p style="font-size:9px;font-weight:900;color:#94a3b8;margin:0 0 3px;">[지문 번역]</p>`;
+      html += `<p style="font-size:9px;color:#334155;line-height:1.6;margin:0;">${esc(q.passage_translation)}</p>`;
+      html += `</div>`;
+    }
+
+    html += `<div style="border-left:3px solid #4338ca;padding:6px 8px;border-radius:0 4px 4px 0;background:#fafafa;">`;
     html += `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">`;
     html += `<div style="display:flex;align-items:center;gap:6px;">`;
     html += `<span style="font-size:11px;font-weight:900;color:#1e293b;">${i + 1}번</span>`;
@@ -799,6 +813,13 @@ async function buildAnswerPdfBlob(questions: ExamQuestion[], title: string): Pro
       if (sumText) {
         html += `<div style="font-size:9px;color:#475569;margin-bottom:6px;padding:5px 7px;background:#f0f4ff;border-radius:3px;line-height:1.6;border:1px solid #c7d2fe;">${esc(sumText)}</div>`;
       }
+    }
+
+    if (q.choice_translations && q.choice_translations.length === (q.choices?.length ?? 0)) {
+      html += `<div style="font-size:9px;color:#475569;margin-bottom:6px;padding:5px 7px;background:#f8fafc;border-radius:3px;line-height:1.7;border:1px solid #e2e8f0;">`;
+      html += `<p style="font-weight:900;color:#94a3b8;margin:0 0 2px;">[선지 번역]</p>`;
+      html += q.choice_translations.map((t, ci) => `<p style="margin:0;">${CIRCLE_NUMS[ci] ?? (ci + 1)} ${esc(t)}</p>`).join('');
+      html += `</div>`;
     }
 
     html += `<p style="font-size:9.5px;color:#374151;line-height:1.65;margin:0;">${esc(q.explanation)}</p>`;
@@ -844,6 +865,9 @@ function AiQuestionsContent() {
   const [ocrDone, setOcrDone] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [pdfTitle, setPdfTitle] = useState('');
+  // 원문 그대로 생성할지, 어휘/표현을 바꾼 변형 지문으로 생성할지 — 변형 지문은 추가 CON 차감.
+  const [transformPassage, setTransformPassage] = useState(false);
+  const [mockTransformPassage, setMockTransformPassage] = useState(false);
 
   // 다중 지문 (지문 1은 기존 manualText/ocrText, 추가 지문은 extraPassages)
   interface ExtraPassage { text: string; mode: 'text' | 'image'; ocrText: string; ocrDone: boolean; ocrLoading: boolean; imageFile: File | null; imagePreview: string | null; }
@@ -857,9 +881,8 @@ function AiQuestionsContent() {
       type: o.key,
       difficulty: 'b2' as const,
       count: 1,
-      // 기본값으로 전체 유형이 다 체크되어 있으면 실수로 다 생성해버리기 쉬워서,
-      // 주제/제목 유형 하나만 기본 선택되게 한다 (나머지는 직접 켜야 함).
-      enabled: o.key === 'topic_title',
+      // 기본값은 전부 선택 해제 — 원하는 유형만 직접 켜도록 한다.
+      enabled: false,
       isCustom: false,
     }))
   );
@@ -1491,12 +1514,14 @@ function AiQuestionsContent() {
         const res = await fetch('/api/generate-exam-questions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mockSession.access_token}` },
-          body: JSON.stringify({ text, typeConfigs: validConfigs.map(c => ({ type: c.type, difficulty: c.difficulty, count: c.count })), feature_key: 'mock_exam_question_per_type', mockMeta: { year, grade, institution, numbers: [num] }, academy_id: mockSession.user.id }),
+          body: JSON.stringify({ text, typeConfigs: validConfigs.map(c => ({ type: c.type, difficulty: c.difficulty, count: c.count })), feature_key: 'mock_exam_question_per_type', mockMeta: { year, grade, institution, numbers: [num] }, academy_id: mockSession.user.id, transformPassage: mockTransformPassage }),
         });
-        const json = await res.json() as { questions?: ExamQuestion[]; error?: string; required?: number; balance?: number; shortfalls?: { type: string; label: string; requested: number; generated: number }[]; draftId?: string | null };
+        const json = await res.json() as { questions?: ExamQuestion[]; error?: string; required?: number; balance?: number; shortfalls?: { type: string; label: string; requested: number; generated: number }[]; draftId?: string | null; usedText?: string };
         if (json.error === 'INSUFFICIENT_CON') { setConModal({ required: json.required ?? 0, balance: json.balance ?? 0 }); throw new Error('INSUFFICIENT_CON'); }
         if (!res.ok) throw new Error(json.error || '생성 실패');
-        questionSlots[i] = (json.questions ?? []).map(q => ({ ...q, _passageText: text, _passageNumber: i + 1, _examLabel: `${mockExamLabel(year, institution)} ${num}번` }));
+        // 변형 지문을 선택했다면 서버가 돌려준 usedText(변형된 지문)를 미리보기/PDF에 사용한다.
+        const shownText = json.usedText || text;
+        questionSlots[i] = (json.questions ?? []).map(q => ({ ...q, _passageText: shownText, _passageNumber: i + 1, _examLabel: `${mockExamLabel(year, institution)} ${num}번` }));
         if (json.draftId) draftIds.push(json.draftId);
         if (json.shortfalls && json.shortfalls.length > 0) {
           for (const s of json.shortfalls) {
@@ -1820,6 +1845,8 @@ function AiQuestionsContent() {
     genProgress.start(allPassageTexts.length);
     try {
       const questionSlots = new Array<ExamQuestion[]>(allPassageTexts.length).fill([]);
+      // 변형 지문을 선택했다면 서버가 돌려준 변형된 지문을 저장/미리보기 전체에서 일관되게 쓴다.
+      const usedPassageTexts = [...allPassageTexts];
       let completedCount = 0;
       const shortfallMsgs: string[] = [];
       const draftIds: string[] = [];
@@ -1833,12 +1860,16 @@ function AiQuestionsContent() {
               text: passageText,
               typeConfigs: validConfigs.map(c => ({ type: c.type, difficulty: c.difficulty, count: c.count })),
               academy_id: userId || undefined,
+              transformPassage,
             }),
           });
-          const json = await res.json() as { questions?: ExamQuestion[]; error?: string; required?: number; balance?: number; shortfalls?: { type: string; label: string; requested: number; generated: number }[]; draftId?: string | null };
+          const json = await res.json() as { questions?: ExamQuestion[]; error?: string; required?: number; balance?: number; shortfalls?: { type: string; label: string; requested: number; generated: number }[]; draftId?: string | null; usedText?: string };
           if (json.error === 'INSUFFICIENT_CON') { setConModal({ required: json.required ?? 0, balance: json.balance ?? 0 }); throw new Error('INSUFFICIENT_CON'); }
           if (!res.ok) throw new Error(json.error || '오류가 발생했습니다.');
-          questionSlots[pi] = (json.questions ?? []).map(q => ({ ...q, _passageText: passageText, _passageNumber: pi + 1 }));
+          // 변형 지문을 선택했다면 서버가 돌려준 usedText(변형된 지문)를 미리보기/PDF에 사용한다.
+          const shownText = json.usedText || passageText;
+          usedPassageTexts[pi] = shownText;
+          questionSlots[pi] = (json.questions ?? []).map(q => ({ ...q, _passageText: shownText, _passageNumber: pi + 1 }));
           if (json.draftId) draftIds.push(json.draftId);
           if (json.shortfalls && json.shortfalls.length > 0) {
             for (const s of json.shortfalls) {
@@ -1859,7 +1890,7 @@ function AiQuestionsContent() {
       }
       const allQuestions = questionSlots.flat();
 
-      setOriginalPassageText(allPassageTexts[0]);
+      setOriginalPassageText(usedPassageTexts[0]);
       setQuestions(allQuestions);
       genProgress.finish();
       trackEvent('generation_completed', { page: 'ai-questions', mode: 'input', count: allQuestions.length, durationMs: Date.now() - genStartedAt });
@@ -1872,7 +1903,7 @@ function AiQuestionsContent() {
       const diffLabel = validConfigs.map(c => c.difficulty).join(',');
       const titleSnapshot = pdfTitle;
       setInputDraftIds(draftIds);
-      setTimeout(() => autoSaveExam(allQuestions, allPassageTexts[0], typesArr, titleSnapshot, allPassageTexts, diffLabel, draftIds), 800);
+      setTimeout(() => autoSaveExam(allQuestions, usedPassageTexts[0], typesArr, titleSnapshot, usedPassageTexts, diffLabel, draftIds), 800);
     } catch (e) {
       const msg = e instanceof Error ? e.message : '오류가 발생했습니다.';
       setError(msg);
@@ -2026,9 +2057,9 @@ function AiQuestionsContent() {
       {activeMainTab === 'input' && inputSubTab === 'generate' && (
         <div className="space-y-6">
 
-          {/* 제목 입력 */}
+          {/* STEP 1 — 문제 제목 */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
-            <label className="block text-sm font-black text-gray-700 mb-2">제목 (선택)</label>
+            <h2 className="text-base font-black text-gray-800 mb-4">STEP 1 — 문제 제목</h2>
             <input
               type="text"
               value={pdfTitle}
@@ -2038,8 +2069,9 @@ function AiQuestionsContent() {
             />
           </div>
 
-          {/* 지문 입력 (다중 지문 지원) */}
+          {/* STEP 2 — 지문 입력 (다중 지문 지원) */}
           <div className="space-y-3">
+            <h2 className="text-base font-black text-gray-800">STEP 2 — 지문 입력</h2>
             {/* 지문 1 — 기존 UI */}
             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
               <div className="flex items-center justify-between mb-4">
@@ -2148,11 +2180,31 @@ function AiQuestionsContent() {
             )}
           </div>
 
-          {/* 문제 유형 슬라이드 */}
+          {/* STEP 3 — 원문 그대로 / 변형 지문으로 */}
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+            <h2 className="text-base font-black text-gray-800 mb-4">STEP 3 — 지문 사용 방식</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button onClick={() => setTransformPassage(false)}
+                className={`text-left p-4 rounded-xl border-2 transition-all ${!transformPassage ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 hover:border-gray-300'}`}>
+                <p className="text-sm font-black text-gray-800">원문 그대로</p>
+                <p className="text-xs text-gray-500 mt-1">입력하신 지문으로 유형이 생성됩니다. (CON 추가 없음)</p>
+              </button>
+              <button onClick={() => setTransformPassage(true)}
+                className={`text-left p-4 rounded-xl border-2 transition-all ${transformPassage ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 hover:border-gray-300'}`}>
+                <p className="text-sm font-black text-gray-800">변형 지문으로</p>
+                <p className="text-xs text-gray-500 mt-1">
+                  변형된 지문으로 유형이 생성됩니다.
+                  {' '}(CON {typePricing['passage_transform'] ?? 15}개 추가)
+                </p>
+              </button>
+            </div>
+          </div>
+
+          {/* STEP 4 — 문제 유형 슬라이드 */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
             {/* 헤더 */}
             <div className="flex items-center justify-between mb-3">
-              <h2 className="text-base font-black text-gray-800">📌 문제 유형 설정</h2>
+              <h2 className="text-base font-black text-gray-800">STEP 4 — 문제 유형 설정</h2>
               <div className="flex gap-2">
                 <button
                   onClick={() => {
@@ -2230,9 +2282,9 @@ function AiQuestionsContent() {
 
           </div>
 
-          {/* PDF 배치 선택 */}
+          {/* STEP 5 — PDF 배치 선택 */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
-            <h2 className="text-base font-black text-gray-800 mb-3">📐 PDF 문제 배치</h2>
+            <h2 className="text-base font-black text-gray-800 mb-3">STEP 5 — PDF 문제 배치</h2>
             <div className="flex gap-2">
               {([
                 { key: 'passage', label: '지문별', desc: 'A지문 → B지문 순서' },
@@ -2934,10 +2986,30 @@ function AiQuestionsContent() {
             )}
           </div>
 
-          {/* STEP 3 — 문제 유형 설정 */}
+          {/* STEP 3 — 원문 그대로 / 변형 지문으로 */}
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+            <h2 className="text-base font-black text-gray-800 mb-4">STEP 3 — 지문 사용 방식</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button onClick={() => setMockTransformPassage(false)}
+                className={`text-left p-4 rounded-xl border-2 transition-all ${!mockTransformPassage ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 hover:border-gray-300'}`}>
+                <p className="text-sm font-black text-gray-800">원문 그대로</p>
+                <p className="text-xs text-gray-500 mt-1">입력하신 지문으로 유형이 생성됩니다. (CON 추가 없음)</p>
+              </button>
+              <button onClick={() => setMockTransformPassage(true)}
+                className={`text-left p-4 rounded-xl border-2 transition-all ${mockTransformPassage ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 hover:border-gray-300'}`}>
+                <p className="text-sm font-black text-gray-800">변형 지문으로</p>
+                <p className="text-xs text-gray-500 mt-1">
+                  변형된 지문으로 유형이 생성됩니다.
+                  {' '}(CON {mockTypePricing['passage_transform'] ?? 15}개 추가)
+                </p>
+              </button>
+            </div>
+          </div>
+
+          {/* STEP 4 — 문제 유형 설정 */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
             <div className="flex items-center justify-between mb-3">
-              <h2 className="text-base font-black text-gray-800">STEP 3 — 문제 유형 설정</h2>
+              <h2 className="text-base font-black text-gray-800">STEP 4 — 문제 유형 설정</h2>
               <div className="flex gap-2">
                 <button onClick={() => { const allEnabled = typeConfigs.every(c => c.enabled); setTypeConfigs(prev => prev.map(c => ({ ...c, enabled: !allEnabled }))); }}
                   className="px-3 py-1.5 bg-gray-100 text-gray-600 text-xs font-black rounded-xl hover:bg-gray-200 transition-all">
@@ -2976,9 +3048,9 @@ function AiQuestionsContent() {
             </DndContext>
           </div>
 
-          {/* STEP 4 — PDF 문제 배치 */}
+          {/* STEP 5 — PDF 문제 배치 */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
-            <h2 className="text-base font-black text-gray-800 mb-4">STEP 4 — PDF 문제 배치</h2>
+            <h2 className="text-base font-black text-gray-800 mb-4">STEP 5 — PDF 문제 배치</h2>
             <div className="flex gap-2">
               {([
                 { key: 'passage', label: '지문별', desc: 'A지문 → B지문 순서' },

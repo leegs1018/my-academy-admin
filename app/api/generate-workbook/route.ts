@@ -9,7 +9,7 @@ const WB_TYPE_LABELS: Record<string, string> = {
   vocab_choice: '어휘고르기', vocab_fill: '어휘채우기',
   grammar_choice: '어법고르기', grammar_correct: '어법고치기', grammar_correct_adv: '어법고치기(심화)',
   combo_grammar_order: '어법+순서', combo_vocab_fill: '영작+어휘',
-  summary_sentence: '요약문', paragraph_order: '문단배열', sentence_insertion: '문장삽입',
+  summary_sentence: '요약문', paragraph_order: '문단배열', sentence_arrange: '문장배열', sentence_insertion: '문장삽입',
   suneung_vocab_right: '적절한어휘', suneung_vocab_wrong: '부적절한어휘',
   suneung_grammar_right: '맞는어법', suneung_grammar_wrong: '틀린어법',
   combo_vocab_grammar: '어휘+어법', combo_grammar_insert: '어법+문장삽입',
@@ -31,6 +31,7 @@ export type WorkbookType =
   | 'tf_questions'
   | 'title_summary'
   | 'paragraph_order'
+  | 'sentence_arrange'
   | 'sentence_insertion'
   | 'summary_sentence'
   | 'passage_analysis'
@@ -312,6 +313,27 @@ _(N:X)_ 마커는 오직 "en" 필드에만 사용합니다.
     { "label": "A", "text": "단락 원문" },
     { "label": "B", "text": "단락 원문" },
     { "label": "C", "text": "단락 원문" }
+  ],
+  "answer_key": "올바른 순서: (B) - (C) - (A)"
+}`;
+
+    // ── 문장 배열 ────────────────────────────────────────────────────────────
+    case 'sentence_arrange':
+      return header('아래 영어 지문으로 문장 배열 문제를 생성하세요.') +
+`생성 규칙:
+1. 지문을 문장 단위로 나눕니다 (단락 단위가 아니라 문장 하나하나 기준).
+2. 첫 번째 문장은 고정 제시합니다 (주어진 문장).
+3. 나머지 문장을 하나씩 (A), (B), (C), (D)... 로 레이블 붙이고 순서를 섞어 제시합니다. 여러 문장을 하나로 묶지 말 것.
+4. 각 문장은 원본 그대로 유지합니다.
+5. 학생이 올바른 순서를 찾아 씁니다.
+
+출력 형식 (순수 JSON만):
+{
+  "fixed_sentence": "첫 번째 문장 원문 (변형 금지)",
+  "shuffled_sentences": [
+    { "label": "A", "text": "문장 원문" },
+    { "label": "B", "text": "문장 원문" },
+    { "label": "C", "text": "문장 원문" }
   ],
   "answer_key": "올바른 순서: (B) - (C) - (A)"
 }`;
@@ -997,6 +1019,18 @@ export async function POST(request: Request) {
             [arr[i], arr[j]] = [arr[j], arr[i]];
           }
           parsed.shuffled_paragraphs = arr;
+        }
+      }
+
+      // sentence_arrange: shuffled_sentences 표시 순서 강제 셔플 (동일한 이유)
+      if (type === 'sentence_arrange' && Array.isArray(parsed.shuffled_sentences)) {
+        const arr = parsed.shuffled_sentences as Array<{label: string; text: string}>;
+        if (arr.length >= 2) {
+          for (let i = arr.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [arr[i], arr[j]] = [arr[j], arr[i]];
+          }
+          parsed.shuffled_sentences = arr;
         }
       }
 

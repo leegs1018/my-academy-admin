@@ -16,7 +16,7 @@ type WorkbookType =
   | 'grammar_choice' | 'grammar_correct' | 'grammar_correct_adv'
   | 'translation' | 'word_order' | 'english_writing'
   | 'passage_translation' | 'vocab_syn_ant' | 'tf_questions' | 'title_summary' // kept in type for route compatibility
-  | 'paragraph_order' | 'sentence_insertion' | 'summary_sentence' | 'passage_analysis'
+  | 'paragraph_order' | 'sentence_arrange' | 'sentence_insertion' | 'summary_sentence' | 'passage_analysis'
   | 'suneung_vocab_right' | 'suneung_vocab_wrong'
   | 'suneung_grammar_right' | 'suneung_grammar_wrong'
   | 'combo_vocab_grammar' | 'combo_vocab_fill'
@@ -82,13 +82,14 @@ const CATEGORIES = [
     { key: 'grammar_correct_adv' as WorkbookType, label: '어법 고치기(심화)' },
   ]},
   { key: 'essay',    label: '서술형 대비', types: [
+    { key: 'sentence_arrange' as WorkbookType,    label: '문장 배열' },
+    { key: 'paragraph_order' as WorkbookType,     label: '문단 배열' },
+    { key: 'sentence_insertion' as WorkbookType,  label: '문장 삽입' },
     { key: 'combo_grammar_order' as WorkbookType, label: '어법 서술형 + 순서배열' },
     { key: 'combo_vocab_fill' as WorkbookType,    label: '영작 서술형 + 어휘' },
     { key: 'summary_sentence' as WorkbookType,    label: '요약문 서술형' },
   ]},
   { key: 'hold',     label: '보류',        types: [
-    { key: 'paragraph_order' as WorkbookType,     label: '문단 배열' },
-    { key: 'sentence_insertion' as WorkbookType,  label: '문장 삽입' },
     { key: 'suneung_vocab_right' as WorkbookType,  label: '적절한 어휘' },
     { key: 'suneung_vocab_wrong' as WorkbookType,  label: '부적절한 어휘' },
     { key: 'suneung_grammar_right' as WorkbookType, label: '맞는 어법' },
@@ -102,7 +103,7 @@ const TYPE_LABELS: Record<WorkbookType, string> = {
   vocab_choice: '어휘 고르기', vocab_fill: '어휘 채우기',
   grammar_choice: '어법 고르기', grammar_correct: '어법 고치기', grammar_correct_adv: '어법 고치기(심화)',
   translation: '문장 해석', word_order: '단어 배열', english_writing: '영작 하기',
-  passage_translation: '지문 해석지', vocab_syn_ant: '동반의어표', paragraph_order: '문단 배열', sentence_insertion: '문장 삽입', summary_sentence: '요약문 서술형', passage_analysis: '지문 구문분석',
+  passage_translation: '지문 해석지', vocab_syn_ant: '동반의어표', paragraph_order: '문단 배열', sentence_arrange: '문장 배열', sentence_insertion: '문장 삽입', summary_sentence: '요약문 서술형', passage_analysis: '지문 구문분석',
   tf_questions: 'T/F 문제', title_summary: '제목/요약문',
   suneung_vocab_right: '적절한 어휘', suneung_vocab_wrong: '부적절한 어휘',
   suneung_grammar_right: '맞는 어법', suneung_grammar_wrong: '틀린 어법',
@@ -982,6 +983,40 @@ function RenderParagraphOrder({ result, showAnswer, isEditing = false, onUpdate 
   );
 }
 
+function RenderSentenceArrange({ result, showAnswer, isEditing = false, onUpdate }: {
+  result: WorkbookResult; showAnswer: boolean; isEditing?: boolean; onUpdate?: ResultUpdater;
+}) {
+  const fixedSentence = (result.fixed_sentence as string) ?? '';
+  const shuffled = (result.shuffled_sentences as Array<{label: string; text: string}>) ?? [];
+  const answerKey = (result.answer_key as string) ?? '';
+  const ed = isEditing && !!onUpdate;
+  const updateShuffled = (i: number, v: string) => onUpdate?.(r => {
+    const arr = [...((r.shuffled_sentences as Array<{label:string;text:string}>) ?? [])];
+    arr[i] = { ...arr[i], text: v };
+    return { ...r, shuffled_sentences: arr };
+  });
+  return (
+    <div className="space-y-3">
+      <div className="border-2 border-slate-900 rounded-xl p-3 bg-white">
+        <p className="text-xs font-black text-slate-900 mb-1">주어진 문장 (고정)</p>
+        <EText editing={ed} value={fixedSentence} onChange={v => onUpdate?.(r => ({ ...r, fixed_sentence: v }))} className="text-sm font-medium text-slate-800" multiline />
+      </div>
+      {shuffled.map((s, i) => (
+        <div key={i} className="border border-slate-200 rounded-xl p-3">
+          <p className="text-xs font-black text-slate-500 mb-1">({s.label})</p>
+          <EText editing={ed} value={s.text} onChange={v => updateShuffled(i, v)} className="text-sm font-medium text-slate-800" multiline />
+        </div>
+      ))}
+      {showAnswer && (
+        <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-3">
+          <p className="text-xs font-black text-yellow-700 mb-1">정답</p>
+          <EText editing={ed} value={answerKey} onChange={v => onUpdate?.(r => ({ ...r, answer_key: v }))} className="text-sm font-bold text-slate-700" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RenderSentenceInsertion({ result, showAnswer, isEditing = false, onUpdate }: {
   result: WorkbookResult; showAnswer: boolean; isEditing?: boolean; onUpdate?: ResultUpdater;
 }) {
@@ -1692,6 +1727,8 @@ function RenderResultContent({ result, type, showAnswer, showKorean, isEditing =
       return <RenderVocabSynAnt result={result} isEditing={ed} onUpdate={onUpdate} />;
     case 'paragraph_order':
       return <RenderParagraphOrder result={result} showAnswer={showAnswer} isEditing={ed} onUpdate={onUpdate} />;
+    case 'sentence_arrange':
+      return <RenderSentenceArrange result={result} showAnswer={showAnswer} isEditing={ed} onUpdate={onUpdate} />;
     case 'sentence_insertion':
       return <RenderSentenceInsertion result={result} showAnswer={showAnswer} isEditing={ed} onUpdate={onUpdate} />;
     case 'summary_sentence':
@@ -2243,8 +2280,30 @@ function PdfParagraphOrder({ result, isAnswer, title, id }: { result: WorkbookRe
         <strong>제시 단락</strong><br />{data.fixed_paragraph}
       </div>
       {(data.shuffled_paragraphs || []).map((p, i) => (
-        <div key={i} style={{ border: '1px solid #E5E7EB', borderRadius: 6, padding: '10px 14px', marginBottom: 10, fontSize: 13, lineHeight: 1.9 }}>
+        <div key={i} data-pdf-row="true" style={{ border: '1px solid #E5E7EB', borderRadius: 6, padding: '10px 14px', marginBottom: 10, fontSize: 13, lineHeight: 1.9 }}>
           <strong>({p.label})</strong> {p.text}
+        </div>
+      ))}
+      {isAnswer && (
+        <div style={{ background: '#FFF9C4', borderRadius: 6, padding: '10px 14px', marginTop: 10, fontSize: 13, fontWeight: 700 }}>
+          {data.answer_key}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PdfSentenceArrange({ result, isAnswer, title, id }: { result: WorkbookResult; isAnswer: boolean; title: string; id: string }) {
+  const data = result as {fixed_sentence:string;shuffled_sentences:Array<{label:string;text:string}>;answer_key:string};
+  return (
+    <div id={id} style={PDF_BASE}>
+      <PdfPageHeader>{title}{isAnswer ? ' (정답)' : ''}</PdfPageHeader>
+      <div style={{ background: '#fff', border: '2px solid #0F172A', borderRadius: 6, padding: '10px 14px', marginBottom: 14, fontSize: 13, lineHeight: 1.9 }}>
+        <strong>주어진 문장</strong><br />{data.fixed_sentence}
+      </div>
+      {(data.shuffled_sentences || []).map((s, i) => (
+        <div key={i} data-pdf-row="true" style={{ border: '1px solid #E5E7EB', borderRadius: 6, padding: '10px 14px', marginBottom: 10, fontSize: 13, lineHeight: 1.9 }}>
+          <strong>({s.label})</strong> {s.text}
         </div>
       ))}
       {isAnswer && (
@@ -2261,10 +2320,10 @@ function PdfSentenceInsertion({ result, isAnswer, title, id }: { result: Workboo
   return (
     <div id={id} style={PDF_BASE}>
       <PdfPageHeader>{title}{isAnswer ? ' (정답)' : ''}</PdfPageHeader>
-      <div style={{ background: '#F5F3FF', border: '2px solid #A78BFA', borderRadius: 6, padding: '10px 14px', marginBottom: 14, fontSize: 13, fontStyle: 'italic', lineHeight: 1.9 }}>
+      <div data-pdf-row="true" style={{ background: '#F5F3FF', border: '2px solid #A78BFA', borderRadius: 6, padding: '10px 14px', marginBottom: 14, fontSize: 13, fontStyle: 'italic', lineHeight: 1.9 }}>
         {data.insert_sentence}
       </div>
-      <p style={PDF_P}>{data.passage}</p>
+      <p data-pdf-row="true" style={PDF_P}>{data.passage}</p>
       {isAnswer && (
         <div style={{ background: '#FFF9C4', borderRadius: 6, padding: '10px 14px', marginTop: 10, fontSize: 13, fontWeight: 700 }}>
           {data.answer_key}
@@ -2284,7 +2343,7 @@ function PdfSuneungVocabWrong({ result, isAnswer, title, id, questionText }: { r
         {questionText ?? 'Q. 다음 글의 밑줄 친 부분 중, 문맥상 어휘의 쓰임이 적절하지 않은 것을 고르시오.'}
       </p>
       <PdfPageHeader mb={10}>{title}</PdfPageHeader>
-      <p style={PDF_P}>
+      <p data-pdf-row="true" style={PDF_P}>
         {parts.map((part, i) => {
           const m = part.match(/^([①②③④⑤])(.+)$/);
           if (m) return (
@@ -2326,7 +2385,7 @@ function PdfSuneungVocabABC({ result, isAnswer, title, id, questionText }: { res
         {questionText ?? 'Q. (A), (B), (C)의 각 [ ] 안에서 문맥에 맞는 어휘로 가장 적절한 것을 고르시오.'}
       </p>
       <PdfPageHeader mb={10}>{title}</PdfPageHeader>
-      <p style={PDF_P}>{renderPassage()}</p>
+      <p data-pdf-row="true" style={PDF_P}>{renderPassage()}</p>
       <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 16, fontSize: 12 }}>
         <thead>
           <tr style={{ background: '#F1F5F9' }}>
@@ -2340,7 +2399,7 @@ function PdfSuneungVocabABC({ result, isAnswer, title, id, questionText }: { res
           {choices.map((c, i) => {
             const correct = isAnswer && c.label === answerKey;
             return (
-              <tr key={i} style={{ background: correct ? '#FEFCE8' : (i % 2 === 0 ? '#fff' : '#F8FAFC') }}>
+              <tr key={i} data-pdf-row="true" style={{ background: correct ? '#FEFCE8' : (i % 2 === 0 ? '#fff' : '#F8FAFC') }}>
                 <td style={{ padding: '4px 10px', fontWeight: 900, color: '#64748B', borderRight: '1px solid #E2E8F0', borderBottom: '1px solid #F1F5F9', textAlign: 'center' }}>{c.label}</td>
                 {[c.A, c.B, c.C].map((val, j) => (
                   <td key={j} style={{ padding: '4px 0', textAlign: 'center', borderRight: j < 2 ? '1px solid #E2E8F0' : undefined, borderBottom: '1px solid #F1F5F9', fontWeight: correct ? 900 : 400, color: correct ? '#059669' : '#1E293B' }}>{val}</td>
@@ -2602,7 +2661,7 @@ function PdfComboGrammarInsert({ result, isAnswer, title, id }: { result: Workbo
         Q. 다음 글을 읽고 물음에 답하시오.
       </p>
       <PdfPageHeader mb={10}>{title}</PdfPageHeader>
-      <p style={PDF_P}>{renderPassage()}</p>
+      <p data-pdf-row="true" style={PDF_P}>{renderPassage()}</p>
       <div style={{ marginTop: 18, padding: '10px 14px', background: '#F8FAFC', borderRadius: 6, border: '1px solid #E2E8F0' }}>
         <p style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 900, color: '#374151' }}>
           1. 위 글의 밑줄 친 {grammarWrong.join(', ')}를 어법에 맞게 바꾸어 쓰시오.
@@ -2610,7 +2669,7 @@ function PdfComboGrammarInsert({ result, isAnswer, title, id }: { result: Workbo
         {grammarWrong.map((num, i) => {
           const ans = grammarAnswers.find(a => a.num === num);
           return (
-            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <div key={i} data-pdf-row="true" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
               <span style={{ fontWeight: 900, fontSize: 14, width: 20, flexShrink: 0 }}>{num}</span>
               {isAnswer && ans
                 ? <span style={{ fontWeight: 700, color: '#059669', fontSize: 14 }}>{ans.correct}</span>
@@ -2623,7 +2682,7 @@ function PdfComboGrammarInsert({ result, isAnswer, title, id }: { result: Workbo
         <p style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 900, color: '#374151' }}>
           2. 위 글의 흐름상 (A)~(E) 중 주어진 문장이 들어가기에 가장 적절한 곳은 어디인가?
         </p>
-        <div style={{ background: '#fff', border: '1px solid #E2E8F0', borderRadius: 4, padding: '6px 10px', marginBottom: 10, fontSize: 14, fontStyle: 'italic', color: '#374151' }}>
+        <div data-pdf-row="true" style={{ background: '#fff', border: '1px solid #E2E8F0', borderRadius: 4, padding: '6px 10px', marginBottom: 10, fontSize: 14, fontStyle: 'italic', color: '#374151' }}>
           {insertSentence}
         </div>
         <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', fontSize: 14 }}>
@@ -2653,7 +2712,7 @@ function PdfComboGrammarOrder({ result, isAnswer, title, id }: { result: Workboo
         const escaped = sortedErrors.map(e => e.wrong.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
         const parts = escaped.length > 0 ? p.text.split(new RegExp(`(${escaped.join('|')})`, 'g')) : [p.text];
         return (
-          <div key={i} style={{ display: 'flex', gap: 8, marginBottom: 10, alignItems: 'flex-start' }}>
+          <div key={i} data-pdf-row="true" style={{ display: 'flex', gap: 8, marginBottom: 10, alignItems: 'flex-start' }}>
             <span style={{ fontWeight: 900, color: '#B45309', flexShrink: 0, fontSize: 15 }}>{p.label}</span>
             <p style={{ ...PDF_P, margin: 0 }}>
               {parts.map((part, j) => {
@@ -2688,14 +2747,14 @@ function PdfComboGrammarOrder({ result, isAnswer, title, id }: { result: Workboo
           </thead>
           <tbody>
             {isAnswer ? grammarErrors.map((e, i) => (
-              <tr key={i} style={{ background: i % 2 === 0 ? '#fff' : '#F8FAFC' }}>
+              <tr key={i} data-pdf-row="true" style={{ background: i % 2 === 0 ? '#fff' : '#F8FAFC' }}>
                 <td style={{ padding: '6px 8px', border: '1px solid #E2E8F0', fontWeight: 700, color: '#64748B', textAlign: 'center' }}>{e.label}</td>
                 <td style={{ padding: '6px 8px', border: '1px solid #E2E8F0', fontWeight: 700, color: '#DC2626', textAlign: 'center' }}>{e.wrong}</td>
                 <td style={{ padding: '6px 8px', border: '1px solid #E2E8F0', color: '#94A3B8', textAlign: 'center' }}>→</td>
                 <td style={{ padding: '6px 8px', border: '1px solid #E2E8F0', fontWeight: 700, color: '#059669', textAlign: 'center' }}>{e.correct}</td>
               </tr>
             )) : [1,2,3].map((n, i) => (
-              <tr key={i} style={{ background: i % 2 === 0 ? '#fff' : '#F8FAFC' }}>
+              <tr key={i} data-pdf-row="true" style={{ background: i % 2 === 0 ? '#fff' : '#F8FAFC' }}>
                 <td style={{ padding: '6px 8px', border: '1px solid #E2E8F0', fontWeight: 700, color: '#64748B', textAlign: 'center' }}>({n})</td>
                 <td style={{ padding: '22px 8px', border: '1px solid #E2E8F0' }}></td>
                 <td style={{ padding: '6px 8px', border: '1px solid #E2E8F0', color: '#94A3B8', textAlign: 'center' }}>→</td>
@@ -2806,8 +2865,8 @@ function PdfComboVocabGrammar({ result, isAnswer, title, id }: { result: Workboo
         Q. 다음 글을 읽고 물음에 답하시오.
       </p>
       <PdfPageHeader mb={10}>{title}</PdfPageHeader>
-      <p style={PDF_P}>{renderPassage()}</p>
-      <div style={{ marginTop: 18, padding: '10px 14px', background: '#F8FAFC', borderRadius: 6, border: '1px solid #E2E8F0' }}>
+      <p data-pdf-row="true" style={PDF_P}>{renderPassage()}</p>
+      <div data-pdf-row="true" style={{ marginTop: 18, padding: '10px 14px', background: '#F8FAFC', borderRadius: 6, border: '1px solid #E2E8F0' }}>
         <p style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 900, color: '#374151' }}>
           1. 위 글의 빈칸 (A)~(E)에 들어갈 말로 적절하지 않은 것은?
         </p>
@@ -2819,7 +2878,7 @@ function PdfComboVocabGrammar({ result, isAnswer, title, id }: { result: Workboo
         </div>
         {isAnswer && <div style={{ marginTop: 8, fontSize: 14, fontWeight: 700, color: '#92400E' }}>정답: {q1Answer}</div>}
       </div>
-      <div style={{ marginTop: 10, padding: '10px 14px', background: '#F8FAFC', borderRadius: 6, border: '1px solid #E2E8F0' }}>
+      <div data-pdf-row="true" style={{ marginTop: 10, padding: '10px 14px', background: '#F8FAFC', borderRadius: 6, border: '1px solid #E2E8F0' }}>
         <p style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 900, color: '#374151' }}>
           2. 위 글의 ①~⑤ 중 어법상 어색한 것만 고른 것은?
         </p>
@@ -2934,7 +2993,7 @@ function getSimpleAnswerSections(result: WorkbookResult, type: WorkbookType): { 
   const flat = (lines: string[]): { label?: string; lines: string[] }[] => [{ lines }];
   switch (type) {
     case 'vocab_choice': case 'grammar_choice': case 'grammar_correct':
-    case 'grammar_correct_adv': case 'sentence_insertion': case 'paragraph_order':
+    case 'grammar_correct_adv': case 'sentence_insertion': case 'paragraph_order': case 'sentence_arrange':
     case 'summary_sentence': case 'suneung_vocab_wrong': case 'suneung_grammar_wrong':
     case 'suneung_vocab_right': case 'suneung_grammar_right': case 'vocab_fill':
       return flat([(result.answer_key as string || '—').trim()]);
@@ -4441,6 +4500,13 @@ export default function WorkbookPage() {
                   <React.Fragment key={key}>
                     <PdfParagraphOrder result={result} isAnswer={false} title={fullTitle} id={problemId} />
                     <PdfParagraphOrder result={result} isAnswer={true} title={fullTitle} id={answerId} />
+                  </React.Fragment>
+                );
+              case 'sentence_arrange':
+                return (
+                  <React.Fragment key={key}>
+                    <PdfSentenceArrange result={result} isAnswer={false} title={fullTitle} id={problemId} />
+                    <PdfSentenceArrange result={result} isAnswer={true} title={fullTitle} id={answerId} />
                   </React.Fragment>
                 );
               case 'sentence_insertion':
