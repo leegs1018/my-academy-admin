@@ -8,17 +8,17 @@ import { useRouter, usePathname } from 'next/navigation';
 const menuItems = [
   { href: '/superadmin',                   label: '대시보드',          icon: '📊' },
   { href: '/superadmin/academies',         label: '학원 관리',         icon: '🏫' },
-  { href: '/superadmin/question-history',  label: '생성 이력 다운로드', icon: '📥' },
-  { href: '/superadmin/credits-pricing',   label: 'CON 단가 설정',      icon: '⭐' },
-  { href: '/superadmin/con-history',       label: 'CON 이력 조회',     icon: '📋' },
   { href: '/superadmin/sms',               label: 'SMS 발송',          icon: '📱' },
+  { href: '/superadmin/con-history',       label: 'CON 이력 조회',     icon: '📋' },
+  { href: '/superadmin/question-history',  label: '생성 이력 다운로드', icon: '📥' },
   { href: '/superadmin/mock-exams',        label: '모의고사 지문 관리', icon: '📚' },
+  { href: '/superadmin/samples',           label: '문제 예시 관리',    icon: '📂' },
   { href: '/superadmin/question-reports',  label: '문제 신고 관리',    icon: '🚨' },
   { href: '/superadmin/inquiries',         label: '문의 관리',         icon: '💬' },
-  { href: '/superadmin/samples',           label: '문제 예시 관리',    icon: '📂' },
   { href: '/superadmin/notices',           label: '공지사항 관리',     icon: '📢' },
   { href: '/superadmin/page-stats',        label: '페이지 통계',       icon: '📉' },
   { href: '/superadmin/revenue',           label: '매출 분석',         icon: '💰' },
+  { href: '/superadmin/credits-pricing',   label: 'CON 단가 설정',      icon: '⭐' },
   { href: '/superadmin/site-settings',     label: '사이트 설정',       icon: '⚙️' },
 ];
 
