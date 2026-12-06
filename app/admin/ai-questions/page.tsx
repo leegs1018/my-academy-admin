@@ -810,9 +810,13 @@ async function buildAnswerPdfBlob(questions: ExamQuestion[], title: string): Pro
         }
         html += `<div style="font-size:9px;color:#475569;margin-bottom:6px;padding:5px 7px;background:#f0f4ff;border-radius:3px;line-height:1.6;border:1px solid #c7d2fe;">${filled}</div>`;
         if (q.summary_translation) {
+          // AI가 (A)(B)에 해당하는 한글 번역 부분을 **마크다운bold**로 감싸 주면
+          // 영어 요약문 쪽 (A)(B) 강조와 맞춰 밑줄+볼드로 표시한다.
+          const translationHtml = esc(q.summary_translation)
+            .replace(/\*\*(.+?)\*\*/g, '<u><b style="color:#7c3aed;">$1</b></u>');
           html += `<div style="font-size:9px;color:#475569;margin-bottom:6px;padding:5px 7px;background:#f8fafc;border-radius:3px;line-height:1.6;border:1px solid #e2e8f0;">`;
-          html += `<p style="font-weight:900;color:#94a3b8;margin:0 0 2px;">[요약문 번역]</p>`;
-          html += `<p style="margin:0;">${esc(q.summary_translation)}</p>`;
+          html += `<p style="font-weight:900;color:#94a3b8;margin:0 0 2px;">[요약문 해석]</p>`;
+          html += `<p style="margin:0;">${translationHtml}</p>`;
           html += `</div>`;
         }
       }
@@ -820,7 +824,7 @@ async function buildAnswerPdfBlob(questions: ExamQuestion[], title: string): Pro
 
     if (q.choice_translations && q.choice_translations.length === (q.choices?.length ?? 0)) {
       html += `<div style="font-size:9px;color:#475569;margin-bottom:6px;padding:5px 7px;background:#f8fafc;border-radius:3px;line-height:1.7;border:1px solid #e2e8f0;">`;
-      html += `<p style="font-weight:900;color:#94a3b8;margin:0 0 2px;">[선지 번역]</p>`;
+      html += `<p style="font-weight:900;color:#94a3b8;margin:0 0 2px;">[선지 해석]</p>`;
       html += q.choice_translations.map((t, ci) => `<p style="margin:0;">${CIRCLE_NUMS[ci] ?? (ci + 1)} ${esc(t)}</p>`).join('');
       html += `</div>`;
     }
