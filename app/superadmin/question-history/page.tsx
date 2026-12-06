@@ -28,7 +28,7 @@ const CATEGORY_FILTERS: { key: HistoryItem['category'] | 'all'; label: string }[
   { key: 'mock_exam', label: '실전변형(모의고사)' },
   { key: 'vocab_choice', label: '워크북(단어/문법)' },
   { key: 'mock_workbook', label: '워크북(모의고사)' },
-  { key: 'pdf', label: 'PDF 변환' },
+  { key: 'pdf', label: '지문분석' },
 ];
 
 const DIFF_LABELS: Record<string, string> = { a2: '최하', b1: '하', b2: '중', c1: '상', c2: '최상' };

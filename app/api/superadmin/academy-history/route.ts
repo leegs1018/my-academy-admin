@@ -85,7 +85,7 @@ export async function GET(request: NextRequest) {
   }
   for (const r of pdfRes.data ?? []) {
     items.push({
-      id: r.id, category: 'pdf', categoryLabel: 'PDF 변환(구문분석/해석지 등)', created_at: r.created_at,
+      id: r.id, category: 'pdf', categoryLabel: '지문분석', created_at: r.created_at,
       title: r.title || '(제목 없음)', subtitle: [r.passage_type, r.passage_excerpt?.slice(0, 50)].filter(Boolean).join(' · '),
       difficulty: r.difficulty, questionPath: r.pdf_path, answerPath: r.answer_pdf_path,
     });
