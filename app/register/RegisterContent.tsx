@@ -99,7 +99,9 @@ export default function RegisterContent() {
         } catch {}
 
         const profileComplete = isProfileComplete(formData.academyName, formData.academyPhone, formData.mobile);
-        let initialPoints = BASE_BONUS + (profileComplete ? PROFILE_BONUS : 0);
+        // 프로필 완성 보너스는 initialPoints에 바로 얹지 않는다 — academy_config 생성 후
+        // /api/profile-complete-bonus를 호출해 지급하는데, 여기서도 더하면 이중 지급된다.
+        let initialPoints = BASE_BONUS;
 
         // 추천인 코드 검증
         let referrerFound = false;
@@ -180,7 +182,8 @@ export default function RegisterContent() {
           const bonusParts = [`기본 ${BASE_BONUS}C`];
           if (profileComplete) bonusParts.push(`프로필 완성 ${PROFILE_BONUS}C`);
           if (referrerFound) bonusParts.push(`추천인 ${referralExtra}C`);
-          alert(`축하합니다! 총 ${initialPoints}C가 지급되었습니다.\n(${bonusParts.join(' + ')})\n방금 가입하신 정보로 로그인을 진행해주세요!`);
+          const displayTotal = initialPoints + (profileComplete ? PROFILE_BONUS : 0);
+          alert(`축하합니다! 총 ${displayTotal}C가 지급되었습니다.\n(${bonusParts.join(' + ')})\n방금 가입하신 정보로 로그인을 진행해주세요!`);
           router.replace('/login');
         }
       }
