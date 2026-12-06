@@ -1018,6 +1018,91 @@ function RenderSentenceArrange({ result, showAnswer, isEditing = false, onUpdate
   );
 }
 
+// 문장 삽입 지문은 "①②③④⑤ 기호가 문장 맨 앞에 붙은 채 이어지는 한 단락"이라,
+// 문장 끝 부호(.!?) 뒤 공백 기준으로 쪼개면 각 조각이 "(기호)?문장" 형태로 자연스럽게 떨어진다.
+const SENTENCE_INSERTION_MARKER_RE = /^([①②③④⑤])\s*/;
+function splitSentenceInsertionPassage(passage: string): string[] {
+  return passage.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(Boolean);
+}
+
+function SentenceInsertionPassageEditor({ passage, insertSentence, onUpdate }: {
+  passage: string; insertSentence: string; onUpdate: ResultUpdater;
+}) {
+  const [movingIdx, setMovingIdx] = useState<number | null>(null);
+  const sentences = splitSentenceInsertionPassage(passage);
+
+  const handleMarkerClick = (idx: number) => {
+    setMovingIdx(prev => (prev === idx ? null : idx));
+  };
+
+  const handleSentenceClick = (idx: number) => {
+    const next = [...sentences];
+    if (movingIdx !== null) {
+      // 번호 이동/교환 — 기존 위치에서 기호를 떼어 클릭한 문장 앞에 붙인다.
+      // 대상 문장에 이미 다른 기호가 있었다면 서로 자리를 맞바꾼다.
+      const fromMatch = next[movingIdx].match(SENTENCE_INSERTION_MARKER_RE);
+      const marker = fromMatch?.[1];
+      if (!marker) { setMovingIdx(null); return; }
+      const targetMatch = next[idx].match(SENTENCE_INSERTION_MARKER_RE);
+      next[movingIdx] = next[movingIdx].replace(SENTENCE_INSERTION_MARKER_RE, '');
+      if (targetMatch && idx !== movingIdx) {
+        next[idx] = next[idx].replace(SENTENCE_INSERTION_MARKER_RE, `${marker} `);
+        next[movingIdx] = `${targetMatch[1]} ${next[movingIdx]}`;
+      } else {
+        next[idx] = `${marker} ${next[idx].replace(SENTENCE_INSERTION_MARKER_RE, '')}`;
+      }
+      onUpdate(r => ({ ...r, passage: next.join(' ') }));
+      setMovingIdx(null);
+    } else {
+      // 클릭한 문장과 "삽입할 문장"을 맞바꾼다 — 기호는 그 자리에 그대로 둔다.
+      const m = next[idx].match(SENTENCE_INSERTION_MARKER_RE);
+      const markerPrefix = m ? `${m[1]} ` : '';
+      const current = next[idx].replace(SENTENCE_INSERTION_MARKER_RE, '');
+      next[idx] = `${markerPrefix}${insertSentence.trim()}`;
+      onUpdate(r => ({ ...r, passage: next.join(' '), insert_sentence: current }));
+    }
+  };
+
+  return (
+    <div className="text-sm font-medium leading-relaxed text-slate-800">
+      <div className="mb-2 text-[11px] font-bold text-slate-400">
+        문장을 클릭하면 &ldquo;삽입할 문장&rdquo;과 바뀌고, 번호(①~⑤)를 클릭하면 다른 문장 앞으로 옮길 수 있어요.
+      </div>
+      {movingIdx !== null && (
+        <div className="mb-2 text-xs font-bold text-indigo-600 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-1.5 flex items-center justify-between">
+          <span>번호 이동 모드 — 옮길 위치의 문장을 클릭하세요</span>
+          <button type="button" onClick={() => setMovingIdx(null)} className="underline">취소</button>
+        </div>
+      )}
+      {sentences.map((s, i) => {
+        const m = s.match(SENTENCE_INSERTION_MARKER_RE);
+        const text = m ? s.replace(SENTENCE_INSERTION_MARKER_RE, '') : s;
+        return (
+          <span key={i}>
+            {m && (
+              <button
+                type="button"
+                onClick={e => { e.stopPropagation(); handleMarkerClick(i); }}
+                className={`font-black mr-0.5 ${movingIdx === i ? 'text-indigo-600 ring-2 ring-indigo-400 rounded' : 'text-indigo-700 hover:text-indigo-500'}`}
+                title="클릭해서 이 번호 이동"
+              >
+                {m[1]}
+              </button>
+            )}
+            <span
+              onClick={() => handleSentenceClick(i)}
+              className="cursor-pointer hover:bg-indigo-50 rounded transition"
+              title={movingIdx !== null ? '여기로 번호 이동' : '"삽입할 문장"과 치환'}
+            >
+              {text}
+            </span>{' '}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 function RenderSentenceInsertion({ result, showAnswer, isEditing = false, onUpdate }: {
   result: WorkbookResult; showAnswer: boolean; isEditing?: boolean; onUpdate?: ResultUpdater;
 }) {
@@ -1031,7 +1116,10 @@ function RenderSentenceInsertion({ result, showAnswer, isEditing = false, onUpda
         <p className="text-xs font-black text-slate-900 mb-1">삽입할 문장</p>
         <EText editing={ed} value={insertSentence} onChange={v => onUpdate?.(r => ({ ...r, insert_sentence: v }))} className="text-sm font-bold text-slate-800 italic" />
       </div>
-      <EText editing={ed} value={passage} onChange={v => onUpdate?.(r => ({ ...r, passage: v }))} className="text-sm font-medium leading-relaxed text-slate-800" multiline />
+      {ed
+        ? <SentenceInsertionPassageEditor passage={passage} insertSentence={insertSentence} onUpdate={onUpdate} />
+        : <EText editing={false} value={passage} onChange={() => {}} className="text-sm font-medium leading-relaxed text-slate-800" multiline />
+      }
       {showAnswer && (
         <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-3">
           <p className="text-xs font-black text-yellow-700 mb-1">정답</p>

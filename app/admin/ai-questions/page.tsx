@@ -32,6 +32,7 @@ interface ExamQuestion {
   answer: number;
   explanation: string;
   summary_translation?: string;
+  grammar_points?: string[];
   _passageText?: string;
   _passageNumber?: number;
   // 모의고사 탭에서 서로 다른 시험을 섞어 선택한 경우, 그룹 헤더에 지문 순번 대신
@@ -822,7 +823,12 @@ async function buildAnswerPdfBlob(questions: ExamQuestion[], title: string): Pro
       }
     }
 
-    if (q.choice_translations && q.choice_translations.length === (q.choices?.length ?? 0)) {
+    if (q.grammar_points && q.grammar_points.length === (q.choices?.length ?? 0)) {
+      html += `<div style="font-size:9px;color:#475569;margin-bottom:6px;padding:5px 7px;background:#f8fafc;border-radius:3px;line-height:1.7;border:1px solid #e2e8f0;">`;
+      html += `<p style="font-weight:900;color:#94a3b8;margin:0 0 2px;">[어법 포인트]</p>`;
+      html += q.grammar_points.map((t, ci) => `<p style="margin:0;">${CIRCLE_NUMS[ci] ?? (ci + 1)} ${esc(t)}</p>`).join('');
+      html += `</div>`;
+    } else if (q.choice_translations && q.choice_translations.length === (q.choices?.length ?? 0)) {
       html += `<div style="font-size:9px;color:#475569;margin-bottom:6px;padding:5px 7px;background:#f8fafc;border-radius:3px;line-height:1.7;border:1px solid #e2e8f0;">`;
       html += `<p style="font-weight:900;color:#94a3b8;margin:0 0 2px;">[선지 해석]</p>`;
       html += q.choice_translations.map((t, ci) => `<p style="margin:0;">${CIRCLE_NUMS[ci] ?? (ci + 1)} ${esc(t)}</p>`).join('');

@@ -31,21 +31,22 @@ export async function GET(request: NextRequest) {
 
   const rows = (data ?? []) as { question_type: string; model: string | null; attempts: number; success: boolean }[];
 
-  const byType = new Map<string, { model: string | null; total: number; succeeded: number; attemptsSum: number; retried: number }>();
+  // 유형 + 모델 기준으로 묶는다 — 모델을 바꿔서 테스트 중일 때 같은 유형 안에 옛 모델과
+  // 새 모델 기록이 섞여서 평균이 흐려지는 것을 막기 위함.
+  const byTypeModel = new Map<string, { question_type: string; model: string | null; total: number; succeeded: number; attemptsSum: number; retried: number }>();
   for (const r of rows) {
-    const key = r.question_type;
-    const agg = byType.get(key) ?? { model: r.model, total: 0, succeeded: 0, attemptsSum: 0, retried: 0 };
+    const key = `${r.question_type}:${r.model ?? ''}`;
+    const agg = byTypeModel.get(key) ?? { question_type: r.question_type, model: r.model, total: 0, succeeded: 0, attemptsSum: 0, retried: 0 };
     agg.total += 1;
     if (r.success) agg.succeeded += 1;
     agg.attemptsSum += r.attempts;
     if (r.attempts > 1) agg.retried += 1;
-    agg.model = r.model ?? agg.model;
-    byType.set(key, agg);
+    byTypeModel.set(key, agg);
   }
 
-  const stats: TypeStat[] = [...byType.entries()]
-    .map(([question_type, agg]) => ({
-      question_type,
+  const stats: TypeStat[] = [...byTypeModel.values()]
+    .map(agg => ({
+      question_type: agg.question_type,
       model: agg.model,
       total: agg.total,
       succeeded: agg.succeeded,

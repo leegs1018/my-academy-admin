@@ -43,8 +43,13 @@ export async function POST(request: Request) {
 
     if (insertErr) return NextResponse.json({ error: `DB 저장 실패: ${insertErr.message}` }, { status: 500 });
 
-    // 이력 저장이 끝났으니 서버측 임시 백업은 더 이상 필요 없다 — 실패해도 치명적이지 않으므로 await하지 않는다.
-    if (draftIds && draftIds.length > 0) void adminClient.from('generated_question_drafts').delete().in('id', draftIds).eq('academy_id', user.id);
+    // 이력 저장이 끝났으니 서버측 임시 백업은 더 이상 필요 없다.
+    // await하지 않으면 서버리스 환경에서 응답을 보낸 직후 함수가 종료되면서 이 삭제가
+    // 끝까지 실행되지 못해 임시 백업이 고아로 남을 수 있어 반드시 기다린다.
+    if (draftIds && draftIds.length > 0) {
+      const { error: delErr } = await adminClient.from('generated_question_drafts').delete().in('id', draftIds).eq('academy_id', user.id);
+      if (delErr) console.error('[save-mock-exam-question-history] 임시 백업 정리 실패:', delErr.message);
+    }
 
     return NextResponse.json({ success: true, id: insertData?.id });
   } catch (error) {

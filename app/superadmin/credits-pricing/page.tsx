@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { Fragment, useState, useEffect, useCallback, useRef } from 'react';
 
 interface PricingItem {
   id: string;
@@ -18,7 +18,7 @@ interface SectionConfig {
   subsections?: SubSection[]; keys?: string[];
   noToggle?: boolean; note?: string; model?: string;
 }
-type ModelKey = 'gpt-5.1' | 'gpt-5.5' | 'gpt-5.6-luna';
+type ModelKey = 'gpt-5.1' | 'gpt-5.5' | 'gpt-5.6-luna' | 'gpt-6.2-sol';
 interface ModelPricing { inputPricePerM: number; outputPricePerM: number }
 interface FeatureTokens { in: number; out: number; model: ModelKey; steps?: number }
 
@@ -39,7 +39,7 @@ const getWbLabel = (k: string) => WB_TYPE_LABELS[k.replace(/^wb_(direct|mock)_/,
 
 const KEY_DISPLAY_NAMES: Record<string, string> = {
   signup_bonus: '가입 보너스',
-  profile_completion_bonus: '프로필 완성',
+  profile_completion_bonus: '프로필 완성 보너스',
   signup_bonus_referral: '추천인 코드 사용 보너스',
   referral_reward: '추천인 적립',
 };
@@ -63,27 +63,64 @@ const WB_DIRECT_KEYS = [
 ];
 const WB_MOCK_KEYS = WB_DIRECT_KEYS.map(k => k.replace('wb_direct_', 'wb_mock_'));
 
+// admin(원장님) 화면의 유형 목록·순서(QUESTION_TYPE_OPTIONS)와 동일하게 맞춘다.
+// 지문 변형은 유형 선택이 아니라 별도 옵션(선택 시 추가)이라 맨 위에 둔다.
 const AI_DIRECT_KEYS = [
-  'ai_type_topic_title','ai_type_grammar','ai_type_vocab_paraphrase',
-  'ai_type_vocab_blank','ai_type_fill_blank','ai_type_summary',
-  'ai_type_flow','ai_type_phrase_meaning','ai_type_sentence_order','ai_type_sentence_insertion',
-  'ai_type_content_match','ai_type_content_mismatch','ai_type_passage_transform',
+  'ai_type_passage_transform',
+  'ai_type_topic_title','ai_type_fill_blank','ai_type_summary','ai_type_phrase_meaning',
+  'ai_type_content_match','ai_type_content_mismatch',
+  'ai_type_grammar','ai_type_vocab_paraphrase','ai_type_vocab_blank',
+  'ai_type_flow','ai_type_sentence_order','ai_type_sentence_insertion',
 ];
 const AI_MOCK_KEYS = AI_DIRECT_KEYS.map(k => k.replace('ai_type_', 'mock_ai_type_'));
 
+// admin(원장님) 화면의 유형 이름(QUESTION_TYPE_OPTIONS의 label에서 "유형" 뗀 형태)과 맞춘다.
 const AI_QUESTION_TYPE_LABELS: Record<string, string> = {
-  topic_title: '주제/제목', grammar: '어법', vocab_paraphrase: '어휘 바꿔쓰기',
-  vocab_blank: '어휘 빈칸', fill_blank: '빈칸추론', summary: '요약문',
-  flow: '글의 흐름', phrase_meaning: '함축 의미', sentence_order: '글의 순서',
-  sentence_insertion: '문장 삽입', content_match: '내용 일치', content_mismatch: '내용 불일치',
+  topic_title: '주제/제목', fill_blank: '빈칸 추론', summary: '요약문 완성', phrase_meaning: '어구 의미 추론',
+  content_match: '내용 일치', content_mismatch: '내용 불일치',
+  grammar: '어법', vocab_paraphrase: '어휘 - 낱말 쓰임', vocab_blank: '어휘 (a)(b) 빈칸',
+  flow: '흐름', sentence_order: '순서 배열', sentence_insertion: '문장 삽입',
   passage_transform: '지문 변형 (선택 시 추가)',
 };
 const getQuestionTypeLabel = (k: string) => AI_QUESTION_TYPE_LABELS[k] ?? k;
+
+// generate-exam-questions/route.ts의 kiceDiscriminationGuide(평가원형 선지 설계 지침)가
+// 실제로 주입된 유형 — 의미·논리 판단으로 정답을 고르는 유형에만 적용돼 있다.
+const KICE_GUIDE_TYPES = new Set(['topic_title', 'fill_blank', 'summary', 'phrase_meaning']);
+const hasKiceGuide = (featureKey: string): boolean => {
+  const type = featureKey.replace(/^(ai_type_|mock_ai_type_)/, '');
+  return KICE_GUIDE_TYPES.has(type);
+};
 
 interface RetryStat {
   question_type: string; model: string | null;
   total: number; succeeded: number; avgAttempts: number; retryRate: number;
 }
+
+interface FeatureStat {
+  feature: string; question_type: string | null; model: string;
+  count: number; avgInput: number; avgCached: number; avgOutput: number; avgReasoning: number; truncatedCount: number;
+}
+interface EffortStat {
+  model: string; reasoning_effort: string; question_type: string | null;
+  count: number; avgInput: number; avgCached: number; avgOutput: number; avgReasoning: number; truncatedCount: number;
+}
+// 화면에 보여줄 때 Low→Max 순서로 정렬하기 위한 기준 (모르는 값은 뒤로 보낸다)
+const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
+const effortRank = (e: string) => {
+  const i = EFFORT_ORDER.indexOf(e.toLowerCase());
+  return i === -1 ? 99 : i;
+};
+
+// 실전변형/워크북 feature_key → ai_usage_log에 쌓이는 (feature, question_type) 키로 변환.
+// 매칭되는 실측 로그가 없으면 null.
+const toUsageKey = (featureKey: string): string | null => {
+  if (featureKey.startsWith('wb_direct_')) return `workbook_direct:${featureKey.slice('wb_direct_'.length)}`;
+  if (featureKey.startsWith('wb_mock_'))   return `workbook_mock:${featureKey.slice('wb_mock_'.length)}`;
+  if (featureKey.startsWith('mock_ai_type_')) return `exam_question:${featureKey.slice('mock_ai_type_'.length)}`;
+  if (featureKey.startsWith('ai_type_'))       return `exam_question:${featureKey.slice('ai_type_'.length)}`;
+  return null;
+};
 
 // ─── 유형별 평균 토큰 (프롬프트 분석 기반 추정) ──────────────────────────────
 
@@ -126,37 +163,37 @@ const FEATURE_TOKENS: Record<string, FeatureTokens> = {
   // 워크북 모의고사 (지문 100토큰 더 긺)
   ...Object.fromEntries(Object.entries(WB_TOKENS).map(([k, v]) => [`wb_mock_${k}`, { ...v, in: v.in + 100 }])),
 
-  // 실전 변형 직접 입력
+  // 실전 변형 직접 입력 — gpt-6.2-sol(Medium) 실측 테스트 중 (전 유형 공통)
   // 2단계(MULTI_STEP): grammar/vocab_paraphrase/vocab_blank/fill_blank/summary/phrase_meaning/sentence_order
-  // 1단계: topic_title/flow/sentence_insertion
-  ai_type_topic_title:        T(1500, 1500),                       // 1단계
-  ai_type_grammar:            T(4500, 5500, 'gpt-5.6-luna', 2),    // 2단계 · gpt-5.6-luna
-  ai_type_vocab_paraphrase:   T(1500, 1500, 'gpt-5.1', 2),         // 2단계
-  ai_type_vocab_blank:        T(1500, 1500, 'gpt-5.1', 2),         // 2단계
-  ai_type_fill_blank:         T(1500, 1500, 'gpt-5.1', 2),         // 2단계
-  ai_type_summary:            T(1500, 1500, 'gpt-5.1', 2),         // 2단계
-  ai_type_flow:               T(1500, 1500),                       // 1단계
-  ai_type_phrase_meaning:     T(1500, 1500, 'gpt-5.1', 2),         // 2단계
-  ai_type_sentence_order:     T(1500, 1500, 'gpt-5.1', 2),         // 2단계
-  ai_type_sentence_insertion: T(1500, 1500),                       // 1단계
-  ai_type_content_match:      T(1500, 1500),                       // 1단계
-  ai_type_content_mismatch:   T(1500, 1500),                       // 1단계
-  ai_type_passage_transform:  T(1500, 1500),                       // 1단계 · 원문 paraphrase 1회
+  // 1단계: topic_title/flow/sentence_insertion/content_match/content_mismatch/passage_transform
+  ai_type_topic_title:        T(1500, 1500, 'gpt-6.2-sol'),
+  ai_type_grammar:            T(4500, 5500, 'gpt-6.2-sol', 2),
+  ai_type_vocab_paraphrase:   T(1500, 1500, 'gpt-6.2-sol', 2),
+  ai_type_vocab_blank:        T(1500, 1500, 'gpt-6.2-sol', 2),
+  ai_type_fill_blank:         T(1500, 1500, 'gpt-6.2-sol', 2),
+  ai_type_summary:            T(1500, 1500, 'gpt-6.2-sol', 2),
+  ai_type_flow:               T(1500, 1500, 'gpt-6.2-sol'),
+  ai_type_phrase_meaning:     T(1500, 1500, 'gpt-6.2-sol', 2),
+  ai_type_sentence_order:     T(1500, 1500, 'gpt-6.2-sol', 2),
+  ai_type_sentence_insertion: T(1500, 1500, 'gpt-6.2-sol'),
+  ai_type_content_match:      T(1500, 1500, 'gpt-6.2-sol'),
+  ai_type_content_mismatch:   T(1500, 1500, 'gpt-6.2-sol'),
+  ai_type_passage_transform:  T(1500, 1500, 'gpt-6.2-sol'),         // 1단계 · 원문 paraphrase 1회
 
   // 실전 변형 모의고사 (모의고사 지문 약간 더 긺)
-  mock_ai_type_topic_title:        T(1600, 1500),
-  mock_ai_type_grammar:            T(4500, 5500, 'gpt-5.6-luna', 2),
-  mock_ai_type_vocab_paraphrase:   T(1600, 1500, 'gpt-5.1', 2),
-  mock_ai_type_vocab_blank:        T(1600, 1500, 'gpt-5.1', 2),
-  mock_ai_type_fill_blank:         T(1600, 1500, 'gpt-5.1', 2),
-  mock_ai_type_summary:            T(1600, 1500, 'gpt-5.1', 2),
-  mock_ai_type_flow:               T(1600, 1500),
-  mock_ai_type_phrase_meaning:     T(1600, 1500, 'gpt-5.1', 2),
-  mock_ai_type_sentence_order:     T(1600, 1500, 'gpt-5.1', 2),
-  mock_ai_type_sentence_insertion: T(1600, 1500),
-  mock_ai_type_content_match:      T(1600, 1500),
-  mock_ai_type_content_mismatch:   T(1600, 1500),
-  mock_ai_type_passage_transform:  T(1600, 1500),
+  mock_ai_type_topic_title:        T(1600, 1500, 'gpt-6.2-sol'),
+  mock_ai_type_grammar:            T(4500, 5500, 'gpt-6.2-sol', 2),
+  mock_ai_type_vocab_paraphrase:   T(1600, 1500, 'gpt-6.2-sol', 2),
+  mock_ai_type_vocab_blank:        T(1600, 1500, 'gpt-6.2-sol', 2),
+  mock_ai_type_fill_blank:         T(1600, 1500, 'gpt-6.2-sol', 2),
+  mock_ai_type_summary:            T(1600, 1500, 'gpt-6.2-sol', 2),
+  mock_ai_type_flow:               T(1600, 1500, 'gpt-6.2-sol'),
+  mock_ai_type_phrase_meaning:     T(1600, 1500, 'gpt-6.2-sol', 2),
+  mock_ai_type_sentence_order:     T(1600, 1500, 'gpt-6.2-sol', 2),
+  mock_ai_type_sentence_insertion: T(1600, 1500, 'gpt-6.2-sol'),
+  mock_ai_type_content_match:      T(1600, 1500, 'gpt-6.2-sol'),
+  mock_ai_type_content_mismatch:   T(1600, 1500, 'gpt-6.2-sol'),
+  mock_ai_type_passage_transform:  T(1600, 1500, 'gpt-6.2-sol'),
 };
 
 // ─── 섹션 설정 ────────────────────────────────────────────────────────────────
@@ -192,12 +229,12 @@ const SECTIONS: SectionConfig[] = [
   },
   {
     key: 'exam_direct', label: '실전 변형 문제 (직접 입력)', color: 'text-blue-400',
-    model: 'gpt-5.1 × 2단계 (어법: gpt-5.6-luna × 2단계) / topic_title·flow·insertion 1단계',
+    model: 'gpt-6.2-sol × Medium (실측 테스트 중, 전 유형 공통) / 2단계: 어법·어휘낱말쓰임·어휘(a)(b)빈칸·빈칸추론·요약문·어구의미·순서배열 / 1단계: 주제제목·흐름·문장삽입·내용일치·내용불일치·지문변형',
     keys: AI_DIRECT_KEYS,
   },
   {
     key: 'exam_mock', label: '실전 변형 문제 (모의고사)', color: 'text-indigo-400',
-    model: 'gpt-5.1 × 2단계 (어법: gpt-5.6-luna × 2단계) / topic_title·flow·insertion 1단계',
+    model: 'gpt-6.2-sol × Medium (실측 테스트 중, 전 유형 공통) / 2단계: 어법·어휘낱말쓰임·어휘(a)(b)빈칸·빈칸추론·요약문·어구의미·순서배열 / 1단계: 주제제목·흐름·문장삽입·내용일치·내용불일치·지문변형',
     keys: AI_MOCK_KEYS,
   },
 ];
@@ -208,8 +245,10 @@ const DEFAULT_MODEL_PRICING: Record<ModelKey, ModelPricing> = {
   'gpt-5.1':      { inputPricePerM: 1.25, outputPricePerM: 10.0 },
   'gpt-5.5':      { inputPricePerM: 5.0,  outputPricePerM: 30.0 },
   'gpt-5.6-luna': { inputPricePerM: 5.0,  outputPricePerM: 30.0 },
+  // 추론 모델 — 추론 토큰은 별도 단가가 아니라 출력 토큰과 동일한 단가로 과금된다.
+  'gpt-6.2-sol':  { inputPricePerM: 2.0,  outputPricePerM: 10.0 },
 };
-const MODEL_KEYS: ModelKey[] = ['gpt-5.1', 'gpt-5.5', 'gpt-5.6-luna'];
+const MODEL_KEYS: ModelKey[] = ['gpt-5.1', 'gpt-5.5', 'gpt-5.6-luna', 'gpt-6.2-sol'];
 
 // ─── 컴포넌트 ─────────────────────────────────────────────────────────────────
 
@@ -234,6 +273,22 @@ export default function ConPricingPage() {
   const [retryStatsLoading, setRetryStatsLoading] = useState(true);
   const [retryStatsDays, setRetryStatsDays] = useState(7);
   const [retryStatsTotal, setRetryStatsTotal] = useState(0);
+
+  const [featureStats, setFeatureStats] = useState<FeatureStat[]>([]);
+  const [effortStats, setEffortStats] = useState<EffortStat[]>([]);
+  const [usageStatsLoading, setUsageStatsLoading] = useState(true);
+  const [usageStatsDays, setUsageStatsDays] = useState(30);
+
+  useEffect(() => {
+    setUsageStatsLoading(true);
+    fetch(`/api/superadmin/ai-usage-stats?days=${usageStatsDays}`)
+      .then(r => r.json())
+      .then(data => {
+        setFeatureStats(data.featureStats || []);
+        setEffortStats(data.effortStats || []);
+      })
+      .finally(() => setUsageStatsLoading(false));
+  }, [usageStatsDays]);
 
   useEffect(() => {
     setRetryStatsLoading(true);
@@ -294,6 +349,7 @@ export default function ConPricingPage() {
   }, [exchangeRate, modelPricing]);
 
   const pricingMap = Object.fromEntries(pricing.map(p => [p.feature_key, p]));
+  const featureStatsMap = Object.fromEntries(featureStats.map(s => [`${s.feature}:${s.question_type ?? ''}`, s]));
 
   const calcCost = (featureKey: string): number | null => {
     const tokens = FEATURE_TOKENS[featureKey];
@@ -304,6 +360,18 @@ export default function ConPricingPage() {
     const usd = ((tokens.in / 1_000_000) * mp.inputPricePerM
                + (tokens.out / 1_000_000) * mp.outputPricePerM) * steps;
     return Math.round(usd * exchangeRate * 10) / 10;
+  };
+
+  // 실측 로그(ai_usage_log) 평균 토큰 기반 실제 원가 — 쌓인 데이터가 없으면 null.
+  const calcRealCost = (featureKey: string): { krw: number; count: number; truncatedCount: number } | null => {
+    const usageKey = toUsageKey(featureKey);
+    if (!usageKey) return null;
+    const stat = featureStatsMap[usageKey];
+    if (!stat) return null;
+    const mp = modelPricing[stat.model as ModelKey];
+    if (!mp) return null;
+    const usd = (stat.avgInput / 1_000_000) * mp.inputPricePerM + (stat.avgOutput / 1_000_000) * mp.outputPricePerM;
+    return { krw: Math.round(usd * exchangeRate * 10) / 10, count: stat.count, truncatedCount: stat.truncatedCount };
   };
 
   const startEdit  = (key: string, cur: number) => setEditing(prev => ({ ...prev, [key]: String(cur) }));
@@ -373,12 +441,18 @@ export default function ConPricingPage() {
     const msg = saveMsg[item.feature_key];
     const tokens = FEATURE_TOKENS[item.feature_key];
     const costKRW = calcCost(item.feature_key);
+    const realCost = calcRealCost(item.feature_key);
 
     return (
       <tr key={item.id} className={`border-t border-slate-800 transition-colors ${item.is_active ? 'hover:bg-slate-800/20' : 'opacity-40 hover:bg-slate-800/10'}`}>
         <td className="py-3 px-4">
-          <p className="font-black text-white text-sm">
-            {item.feature_key.startsWith('wb_') ? getWbLabel(item.feature_key) : item.feature_name}
+          <p className="font-black text-white text-sm flex items-center gap-1.5">
+            {item.feature_key.startsWith('wb_') ? getWbLabel(item.feature_key) : KEY_DISPLAY_NAMES[item.feature_key] ?? item.feature_name}
+            {hasKiceGuide(item.feature_key) && (
+              <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-500/40" title="평가원형 선지 설계 지침 적용됨">
+                평가원형
+              </span>
+            )}
           </p>
           <p className="text-[10px] text-slate-600 font-bold mt-0.5">{item.feature_key}</p>
         </td>
@@ -397,6 +471,17 @@ export default function ConPricingPage() {
           {costKRW !== null
             ? <span className="font-bold text-slate-300 text-xs whitespace-nowrap">~{costKRW.toLocaleString()}원</span>
             : <span className="text-slate-700 text-xs">—</span>
+          }
+        </td>
+        <td className="py-3 px-4 text-center">
+          {realCost !== null
+            ? <span className="font-bold text-emerald-400 text-xs whitespace-nowrap" title={`최근 ${realCost.count}건 실측 평균`}>
+                {realCost.krw.toLocaleString()}원 <span className="text-slate-600">({realCost.count}건)</span>
+                {realCost.truncatedCount > 0 && (
+                  <span className="ml-1 text-red-400" title={`${realCost.truncatedCount}건이 응답 길이 제한에 걸려 잘림 — 토큰 폭주 가능성`}>⚠️{realCost.truncatedCount}</span>
+                )}
+              </span>
+            : <span className="text-slate-700 text-xs">데이터 없음</span>
           }
         </td>
         <td className="py-3 px-4 text-center">
@@ -457,6 +542,7 @@ export default function ConPricingPage() {
         <td className="py-3 px-4 text-slate-600 font-bold text-xs">1회당</td>
         <td className="py-3 px-4 text-center text-slate-700 text-xs">—</td>
         <td className="py-3 px-4 text-center text-slate-700 text-xs">—</td>
+        <td className="py-3 px-4 text-center text-slate-700 text-xs">—</td>
         <td className="py-3 px-4 text-center"><span className="font-black text-slate-600 text-xs">미설정</span></td>
         {showToggle && <td />}
         <td className="py-3 px-4 text-center">
@@ -481,7 +567,7 @@ export default function ConPricingPage() {
 
   const renderSectionCard = (section: SectionConfig) => {
     const showToggle = !section.noToggle;
-    const colCount = showToggle ? 8 : 7;
+    const colCount = showToggle ? 9 : 8;
     const hasItems = section.subsections
       ? section.subsections.some(sub => sub.keys.some(k => pricingMap[k]))
       : (section.keys ?? []).some(k => pricingMap[k]);
@@ -506,7 +592,8 @@ export default function ConPricingPage() {
                 <th className="py-2 px-4 text-left text-xs font-black text-slate-500">기능</th>
                 <th className="py-2 px-4 text-left text-xs font-black text-slate-500">단위</th>
                 <th className="py-2 px-4 text-center text-xs font-black text-slate-500">입력↑ / 출력↓ 토큰</th>
-                <th className="py-2 px-4 text-center text-xs font-black text-slate-500">원가</th>
+                <th className="py-2 px-4 text-center text-xs font-black text-slate-500">예상 원가</th>
+                <th className="py-2 px-4 text-center text-xs font-black text-slate-500">실제 원가</th>
                 <th className="py-2 px-4 text-center text-xs font-black text-slate-500">단가 (C)</th>
                 {showToggle && <th className="py-2 px-4 text-center text-xs font-black text-slate-500">활성</th>}
                 <th className="py-2 px-4 text-center text-xs font-black text-slate-500">수정</th>
@@ -516,14 +603,14 @@ export default function ConPricingPage() {
             <tbody>
               {section.subsections ? (
                 section.subsections.map((sub, si) => (
-                  <>
-                    <tr key={`sub-${si}`} className="bg-slate-800/40 border-t border-slate-700">
+                  <Fragment key={`sub-${si}`}>
+                    <tr className="bg-slate-800/40 border-t border-slate-700">
                       <td colSpan={colCount} className="px-4 py-2">
                         <span className="text-[10px] font-black text-slate-300 uppercase tracking-wider">└ {sub.label}</span>
                       </td>
                     </tr>
                     {renderTable(sub.keys, showToggle)}
-                  </>
+                  </Fragment>
                 ))
               ) : renderTable(section.keys ?? [], showToggle)}
               {!hasItems && (
@@ -637,7 +724,85 @@ export default function ConPricingPage() {
         </div>
 
         <p className="text-[10px] text-slate-600 font-bold">
-          * 원가 = (평균입력토큰 / 1M × 입력단가 + 평균출력토큰 / 1M × 출력단가) × 환율 · 토큰 수는 실제 프롬프트 분석 기반 추정치
+          * 예상 원가 = (평균입력토큰 / 1M × 입력단가 + 평균출력토큰 / 1M × 출력단가) × 환율 · 토큰 수는 실제 프롬프트 분석 기반 추정치
+        </p>
+      </div>
+
+      {/* 추론 강도별 실측 비교 */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-black text-white">🧪 추론 강도별 실측 비교</h3>
+            <p className="text-xs text-slate-500 font-bold mt-1">
+              gpt-6.2-sol처럼 reasoning_effort(Low/Medium/High/XHigh/Max)를 쓰는 모델에서 실제 호출 시 기록된 평균 토큰·원가입니다.
+            </p>
+          </div>
+          <select value={usageStatsDays} onChange={e => setUsageStatsDays(Number(e.target.value))}
+            className="shrink-0 text-xs font-black px-2 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-white focus:outline-none">
+            {[7, 14, 30, 60, 90].map(d => <option key={d} value={d}>최근 {d}일</option>)}
+          </select>
+        </div>
+        {usageStatsLoading ? (
+          <p className="text-xs text-slate-500 font-bold text-center py-4">불러오는 중...</p>
+        ) : effortStats.length === 0 ? (
+          <p className="text-xs text-slate-500 font-bold text-center py-4">
+            아직 reasoning_effort가 기록된 호출이 없습니다. gpt-6.2-sol 테스트를 시작하면 여기에 Low~Max별 실측 평균이 쌓입니다.
+          </p>
+        ) : (
+          [...new Set(effortStats.map(s => s.model))].map(model => {
+            const rows = effortStats.filter(s => s.model === model)
+              .sort((a, b) => effortRank(a.reasoning_effort) - effortRank(b.reasoning_effort)
+                || getQuestionTypeLabel(a.question_type ?? '').localeCompare(getQuestionTypeLabel(b.question_type ?? '')));
+            const mp = modelPricing[model as ModelKey];
+            return (
+              <div key={model} className="space-y-2">
+                <p className="text-xs font-black text-white">🤖 {model}</p>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm min-w-[680px]">
+                    <thead className="bg-slate-800/30">
+                      <tr>
+                        <th className="py-2 px-3 text-left text-xs font-black text-slate-500">추론 강도</th>
+                        <th className="py-2 px-3 text-left text-xs font-black text-slate-500">유형</th>
+                        <th className="py-2 px-3 text-center text-xs font-black text-slate-500">샘플 수</th>
+                        <th className="py-2 px-3 text-center text-xs font-black text-slate-500">평균 입력</th>
+                        <th className="py-2 px-3 text-center text-xs font-black text-slate-500">평균 캐시</th>
+                        <th className="py-2 px-3 text-center text-xs font-black text-slate-500">평균 출력</th>
+                        <th className="py-2 px-3 text-center text-xs font-black text-slate-500">평균 추론</th>
+                        <th className="py-2 px-3 text-center text-xs font-black text-slate-500">실제 원가</th>
+                        <th className="py-2 px-3 text-center text-xs font-black text-slate-500">⚠️ 길이제한</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map(r => {
+                        const usd = mp ? (r.avgInput / 1_000_000) * mp.inputPricePerM + (r.avgOutput / 1_000_000) * mp.outputPricePerM : null;
+                        const krw = usd !== null ? Math.round(usd * exchangeRate * 10) / 10 : null;
+                        return (
+                          <tr key={`${r.reasoning_effort}:${r.question_type ?? ''}`} className="border-t border-slate-800">
+                            <td className="py-2 px-3 font-black text-slate-200 capitalize">{r.reasoning_effort}</td>
+                            <td className="py-2 px-3 text-slate-300 font-bold">{r.question_type ? getQuestionTypeLabel(r.question_type) : '—'}</td>
+                            <td className="py-2 px-3 text-center text-slate-400 font-bold">{r.count}</td>
+                            <td className="py-2 px-3 text-center text-slate-400 font-bold">{r.avgInput.toLocaleString()}</td>
+                            <td className="py-2 px-3 text-center text-slate-400 font-bold">{r.avgCached.toLocaleString()}</td>
+                            <td className="py-2 px-3 text-center text-slate-400 font-bold">{r.avgOutput.toLocaleString()}</td>
+                            <td className="py-2 px-3 text-center text-slate-400 font-bold">{r.avgReasoning.toLocaleString()}</td>
+                            <td className="py-2 px-3 text-center font-black text-emerald-400">{krw !== null ? `${krw.toLocaleString()}원` : '—'}</td>
+                            <td className="py-2 px-3 text-center font-black">
+                              {r.truncatedCount > 0
+                                ? <span className="text-red-400">{r.truncatedCount}/{r.count}건</span>
+                                : <span className="text-slate-700">0건</span>}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })
+        )}
+        <p className="text-[10px] text-slate-600 font-bold">
+          * 추론 토큰은 이미 평균 출력 토큰에 포함된 값이라(별도 단가 없음) 실제 원가 계산에 중복으로 더하지 않습니다.
         </p>
       </div>
 
@@ -681,7 +846,7 @@ export default function ConPricingPage() {
               </thead>
               <tbody>
                 {retryStats.map(s => (
-                  <tr key={s.question_type} className="border-b border-slate-800/60">
+                  <tr key={`${s.question_type}:${s.model ?? ''}`} className="border-b border-slate-800/60">
                     <td className="py-2 pr-4 font-bold text-white">{getQuestionTypeLabel(s.question_type)}</td>
                     <td className="py-2 pr-4 text-slate-400 font-bold">{s.model ?? '-'}</td>
                     <td className="py-2 pr-4 text-right text-slate-300 font-bold">{s.total}</td>

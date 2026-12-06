@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import OpenAI from 'openai';
+import { randomUUID } from 'crypto';
 import { getFeaturePrice, getConBalance } from '@/lib/credits';
 import { createAdminClient } from '@/lib/supabase-admin';
+import { logAiUsage } from '@/lib/aiUsage';
 
 const WB_TYPE_LABELS: Record<string, string> = {
   passage_analysis: '구문분석', passage_translation: '지문해석지', vocab_syn_ant: '동반의어표',
@@ -993,10 +995,17 @@ export async function POST(request: Request) {
     const results: unknown[] = [];
     for (const text of validPassages) {
       const prompt = buildPrompt(text.trim(), type, diff);
+      const wbModel = 'gpt-5.1';
+      const wbStartedAt = Date.now();
       const response = await client.chat.completions.create({
-        model: 'gpt-5.1',
+        model: wbModel,
         max_completion_tokens: 16000,
         messages: [{ role: 'user', content: prompt }],
+      });
+      logAiUsage({
+        feature: (tab ?? 'input') === 'mock' ? 'workbook_mock' : 'workbook_direct', questionType: type, model: wbModel,
+        usage: response.usage, durationMs: Date.now() - wbStartedAt, academyId: academy_id,
+        finishReason: response.choices[0]?.finish_reason, requestId: randomUUID(),
       });
       const rawText = response.choices[0]?.message?.content ?? '';
       let parsed: Record<string, unknown>;

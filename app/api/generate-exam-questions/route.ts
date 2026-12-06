@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import OpenAI from 'openai';
+import { randomUUID } from 'crypto';
 import { getFeaturePrice, getConBalance } from '@/lib/credits';
 import { createAdminClient } from '@/lib/supabase-admin';
+import { logAiUsage } from '@/lib/aiUsage';
 
 export const maxDuration = 300;
 
@@ -15,10 +17,11 @@ export interface ExamQuestion {
   question_text: string;
   modified_passage?: string;
   choices: ExamChoice[];
-  choice_translations?: string[]; // choices와 같은 순서의 선지 한글 번역 (symbol-only 유형은 생략)
+  choice_translations?: string[]; // choices와 같은 순서의 선지 한글 번역 (symbol-only 유형·grammar는 생략)
   answer: number;
   explanation: string;
   summary_translation?: string; // summary 유형 전용 — (A)(B)가 정답으로 채워진 완성 요약문의 한글 번역
+  grammar_points?: string[]; // grammar 유형 전용 — choices와 같은 순서의 선지별 어법 포인트 한 줄 요약 (번역 대신 사용)
 }
 
 // 선지가 ①~⑤ 같은 기호/구조 표기일 뿐 실제 영어 문장이 아닌 유형 — 번역 대상에서 제외.
@@ -52,6 +55,56 @@ function buildExamPrompt(text: string, questionTypes: string[], difficulty: 'a2'
 - 일치(정답) 선지를 paraphrase할 때 원문의 의미·범위·정도·조건을 임의로 확대하거나 축소하지 않는다.
 - 일치 선지는 반드시 지문에서 명확한 근거를 확인할 수 있어야 하며, 불일치 선지는 명확하게 식별 가능한 의미적 오류를 포함해야 한다 — 지나치게 애매해서 정오 판단이 불가능한 선지는 금지.
 - 정답의 유일성을 확보하고, 복수 정답이나 해석상 논란이 발생할 수 있는 선지를 배제한다.
+`;
+
+  // gpt-6.2-sol로 모델을 바꾼 뒤 "정답이 너무 명확하게 보인다"는 피드백을 받고 추가한 지침.
+  // 의미·논리 판단으로 정답을 고르는 유형(주제/제목·빈칸추론·요약문·어구의미)에만 적용한다 —
+  // 어법·어휘(a)(b)빈칸·흐름·순서배열·문장삽입은 정답 판단 기준 자체가 달라(문법적 정오, 위치 등)
+  // 이 지침이 맞지 않는다.
+  // 처음엔 전 난이도에 "매력적인 오답 최소 2개(고난도 3개)"를 일괄 적용했더니, '중'(b2)처럼
+  // 원래 헷갈림이 적어야 할 난이도까지 과하게 헷갈려져서(0%→80%) 난이도별로 개수를 차등 적용한다.
+  const attractiveDistractorGuide: Record<'a2' | 'b1' | 'b2' | 'c1' | 'c2', string> = {
+    a2: '이 난이도에서는 매력적인 오답을 억지로 넣지 않는다 — 전부 비교적 명확하게 오답으로 식별되어도 된다.',
+    b1: '0~1개 정도로 충분하다 — 나머지는 비교적 쉽게 걸러지는 오답이어도 된다.',
+    b2: '1~2개 정도로 제한한다 — 전체 선지를 다 헷갈리게 만들지 말 것.',
+    c1: '2개 이상으로 한다.',
+    c2: '2~3개 이상으로 한다.',
+  };
+  const kiceDiscriminationGuide = `
+[평가원형 선지 설계 및 변별력 강화 지침 — 반드시 준수]
+- 한국교육과정평가원 수능·모의평가 영어 문항과 동등한 변별력을 목표로 하되, 아래 "매력적인 오답 개수" 기준으로 현재 설정된 난이도 범위 안에서만 적용한다 — 난이도보다 과도하게 헷갈리게 만들지 않는다.
+- 정답의 논리적 유일성은 반드시 유지하되, 정답이 표면적으로 지나치게 명확해 보이지 않게 한다.
+- 모든 오답은 지문과 전혀 무관하거나 상식만으로 제거되지는 않도록, 지문의 핵심 소재·개념과 최소한의 연관성은 갖게 만든다.
+- 매력적인 오답(아래 개수만큼)은 지문 내용을 전면 부정하기보다, 논리적 범위·인과관계·조건·초점·관점 중 일부만 미묘하게 비틀어서 구성한다. 그 외 나머지 오답은 비교적 명확하게 걸러져도 된다.
+- 매력적인 오답과 정답의 차이는 단순 어휘 차이가 아니라 지문에 대한 정확한 이해와 논리적 판단으로 구별되게 한다.
+- 모든 선지는 길이·문장 구조를 비슷하게 유지한다 — 정답만 유독 구체적이거나 포괄적이면 안 된다.
+- 지문의 핵심 표현을 정답 선지에만 직접 반복해 정답의 단서가 되지 않게 한다.
+- 매력적인 오답 개수: ${attractiveDistractorGuide[difficulty]}
+- 난이도를 높이려고 불필요하게 희귀한 어휘나 복잡한 문장 구조를 쓰지 말 것 — 의미·논리적 변별력으로 난이도를 조절한다.
+
+[오답 설계 유형 — 아래 중 서로 다른 전략을 섞어서 4개 오답에 각각 적용]
+- 부분적 진실: 지문의 일부 내용은 맞지만 전체 핵심과는 불일치
+- 범위 확대: 제한적인 주장을 보편적인 주장으로 확대
+- 범위 축소: 전체적인 주장을 특정 사례로 축소
+- 인과관계 왜곡: 원인과 결과 또는 논리적 관계를 변형
+- 초점 이동: 핵심 주장이 아닌 부수적인 내용을 강조
+- 조건 변형: 주장이 성립하는 조건을 변경하거나 누락
+- 개념 치환: 유사하지만 의미가 다른 개념으로 대체
+- 논리적 비약: 지문에서 직접 도출할 수 없는 결론 제시
+- 목적과 수단 혼동: 목적과 이를 달성하는 수단을 혼동
+- 관점 왜곡: 필자의 태도나 강조점을 미묘하게 변경
+※ 4개 오답을 전부 같은 방식으로 만들지 말 것. 단, 어떤 유형을 썼는지 티 나게 드러내거나 특정 표현을 정답/오답의 단서로 쓰지 말 것.
+
+[최종 출제 전 자체 검증 — 출력에 드러내지 말고 내부적으로만 수행, 하나라도 실패하면 해당 선지를 수정하거나 문제 전체를 재생성]
+1. 정답 선지가 다른 선지보다 지나치게 명확하게 드러나는가?
+2. 지문을 읽지 않고 선지만 비교해도 정답을 추측할 수 있는가?
+3. 핵심 단어의 단순 일치만으로 정답을 고를 수 있는가?
+4. 지문과 무관하거나 즉시 제거할 수 있는 오답이 있는가?
+5. 정답 선지만 길이·구체성·추상성·표현 방식에서 두드러지는가?
+6. 난이도에 맞는 수의 매력적인 오답이 있는가?
+7. 정답과 매력적인 오답을 구별하려면 지문의 정확한 이해가 필요한가?
+8. 모든 오답에 객관적이고 명확한 탈락 근거가 있는가?
+9. 해석에 따라 복수 정답이 성립할 가능성이 있는가?
 `;
 
   const typeRules: Record<string, string> =
@@ -159,6 +212,7 @@ Difficulty control:
 
   topic_title: `
 --- topic_title (주제/제목 유형) ---
+${kiceDiscriminationGuide}
 
 [핵심 규칙]
 - The correct answer must summarize the entire passage at the conceptual level.
@@ -674,6 +728,7 @@ text 필드에 "(a) 단어1 --- (b) 단어2" 형식으로 한 줄로 작성.
 
   fill_blank: `
 --- fill_blank (빈칸 추론 유형) ---
+${kiceDiscriminationGuide}
 
 [핵심 규칙]
 - The blank must contain the passage's core logical claim.
@@ -731,6 +786,7 @@ text 필드에 반드시 완전한 영어 구 또는 절을 작성할 것.
 
   summary: `
 --- summary (요약문 완성 유형) ---
+${kiceDiscriminationGuide}
 
 Step 1 분석 결과를 기반으로 실제 문제를 생성하라.
 
@@ -771,7 +827,11 @@ Step 1 분석 결과를 기반으로 실제 문제를 생성하라.
 
 [선택지 생성]
 - 형식: text 필드에 "(A) 단어1 --- (B) 단어2" 형식으로 한 줄 작성
-- 예시: {"number": 1, "text": "(A) affective --- (B) analytical"}
+- (A), (B) 단어 개수는 위 [어휘 난이도 기준]을 따른다 — 상/최상(C1~C2)만 1~2단어(하이픈 복합어 1개는 1단어로 허용) 허용, 그 외 난이도(최하~중)는 반드시 정확히 1단어.
+- 어떤 난이도든 3단어 이상 구(phrase)나 절 형태는 절대 금지.
+  · 좋은 예(상/최상): {"number": 1, "text": "(A) affective --- (B) analytical"}, "(A) rigid --- (B) disproportionate"
+  · 좋은 예(중 이하): "(A) coupling --- (B) fragility"
+  · 나쁜 예(금지): "(A) the pitfalls of reliance --- (B) heightened relational discord" — 3단어 이상 구 형태라 금지
 - 절대 (A)와 (B)를 별도 필드로 분리하지 말 것
 - 총 5개: 정답 1개 + 오답 4개
 - 반드시 포함: (A)만 맞는 트랩 1개 이상, (B)만 맞는 트랩 1개 이상
@@ -851,6 +911,7 @@ Step 1 분석 결과를 기반으로 실제 문제를 생성하라.
 
   phrase_meaning: `
 --- phrase_meaning (밑줄 어구 의미 추론 유형) ---
+${kiceDiscriminationGuide}
 
 [핵심 규칙]
 - Do NOT test dictionary-level synonym replacement.
@@ -1197,7 +1258,8 @@ ${
 - 선지 단어는 중학교 교과서 1~2학년 수준의 단어만 사용.
 - 낱말 쓰임형 선지: 5개 모두 A2 기초 어휘로 구성.
 - 어휘 (a)(b) 빈칸형: 빈칸 어휘는 중1 교과서 단어 수준.
-- 빈칸 추론·요약문 완성: 선지는 짧은 구/절, 핵심 어휘가 A2 수준.`
+- 빈칸 추론: 선지는 짧은 구/절, 핵심 어휘가 A2 수준.
+- 요약문 완성: (A), (B) 각각 정확히 1단어(구/절 형태 금지, 복합어도 금지)로 작성하며 A2 수준 어휘 사용.`
   : difficulty === 'b1' ? `=== 어휘 난이도 기준 [중등 — CEFR B1] (최우선 적용) ===
 - 모든 선지·빈칸어휘는 중학교 수준의 준학술 어휘를 사용한다.
 - 너무 쉬운 일상어(get, make, go, say 등)는 선지로 사용 금지.
@@ -1208,7 +1270,8 @@ ${
 - 선지 단어는 중학교~고등학교 초급 어휘로 구성하되 단순 암기로도 도전 가능한 수준.
 - 낱말 쓰임형 선지: 5개 모두 B1 학술 어휘로 구성.
 - 어휘 (a)(b) 빈칸형: 빈칸 어휘는 중학교 수준 핵심 어휘 사용.
-- 빈칸 추론·요약문 완성: 선지는 구/절 형태이되 핵심 어휘가 B1 수준 포함.`
+- 빈칸 추론: 선지는 구/절 형태이되 핵심 어휘가 B1 수준 포함.
+- 요약문 완성: (A), (B) 각각 정확히 1단어(구/절 형태 금지, 복합어도 금지)로 작성하며 핵심 어휘가 B1 수준 포함.`
   : difficulty === 'b2' ? `=== 어휘 난이도 기준 [고등 중 — CEFR B2] (최우선 적용) ===
 - 모든 선지·빈칸어휘는 고2~고3 일반 수능 필수 어휘 수준으로 사용한다.
 - 쉬운 일상 어휘(get, make, use, find, show, help, need, want 등)는 선지에 사용 금지.
@@ -1219,7 +1282,8 @@ ${
 - 선지 단어는 2음절 이상 학술 어휘로 구성하되 고등학생 상위권이 이해할 수 있는 수준으로 제한한다.
 - 낱말 쓰임형 선지: 5개 모두 B2 학술 어휘로 구성.
 - 어휘 (a)(b) 빈칸형: 빈칸 어휘는 수능 필수 어휘 중 표준 수준 사용.
-- 빈칸 추론·요약문 완성: 선지는 구/절 형태이되 핵심 어휘가 B2 수준 포함.`
+- 빈칸 추론: 선지는 구/절 형태이되 핵심 어휘가 B2 수준 포함.
+- 요약문 완성: (A), (B) 각각 정확히 1단어(구/절 형태 금지, 복합어도 금지)로 작성하며 핵심 어휘가 B2 수준 포함.`
   : difficulty === 'c1' ? `=== 어휘 난이도 기준 [고등 중상 — CEFR C1] (최우선 적용) ===
 - 모든 선지·빈칸어휘는 고3 수능 고난도 어휘 수준으로 사용한다.
 - 쉬운 일상 어휘(get, make, use, find, show, help, need, want 등)는 선지에 사용 금지.
@@ -1230,7 +1294,8 @@ ${
 - 선지 단어는 반드시 2음절 이상, C1 수준 학술 어휘로 구성한다.
 - 낱말 쓰임형 선지: 5개 모두 C1 학술 어휘로 구성.
 - 어휘 (a)(b) 빈칸형: 빈칸 어휘는 수능 고난도 필수 어휘로 사용.
-- 빈칸 추론·요약문 완성: 선지는 구/절 형태이되 핵심 어휘가 C1 수준 포함.`
+- 빈칸 추론: 선지는 구/절 형태이되 핵심 어휘가 C1 수준 포함.
+- 요약문 완성: (A), (B) 각각 1~2단어(구/절 형태 금지)로 작성하며 핵심 어휘가 C1 수준 포함.`
   : `=== 어휘 난이도 기준 [고등 최상 — CEFR C2] (최우선 적용) ===
 - 모든 선지·빈칸어휘는 C2 수준 이상만 사용한다.
 - 쉬운 일상 어휘(get, make, use, find, show, help, need, want 등)는 선지에 사용 금지.
@@ -1241,7 +1306,8 @@ ${
 - 선지 단어는 반드시 2음절 이상, C2 수준 학술 어휘로만 구성한다. 일반 고3 수준 어휘(cognitive, emotional, rational 등) 단독 사용 금지.
 - 낱말 쓰임형 선지: 정답 포함 5개 모두 C2 수준 고급 학술 어휘로 구성.
 - 어휘 (a)(b) 빈칸형: 빈칸 어휘 자체가 고난도여야 하며, 선지 단어쌍도 C2 어휘 사용.
-- 빈칸 추론·요약문 완성: 선지는 구/절 형태이되 핵심 어휘가 반드시 C2 수준 포함.`
+- 빈칸 추론: 선지는 구/절 형태이되 핵심 어휘가 반드시 C2 수준 포함.
+- 요약문 완성: (A), (B) 각각 1~2단어(구/절 형태 금지)로 작성하며 핵심 어휘가 반드시 C2 수준 포함.`
 }
 
 === 유형별 세부 규칙 ===
@@ -1262,7 +1328,8 @@ ${selectedRules}
   "choice_translations": ["선지1 한글 번역", "선지2 한글 번역", "선지3 한글 번역", "선지4 한글 번역", "선지5 한글 번역"],
   "answer": 정답번호,
   "explanation": "한글로 정답 근거와 오답 이유만 간결하게 설명 (3~5문장 이내)",
-  "summary_translation": "summary 유형만 포함 — (A)(B)에 정답 선지 내용을 채운 완성된 요약문 전체를 자연스러운 한글로 번역하되 (A)(B) 해당 구절은 **이렇게 bold 표시** (다른 유형은 키 자체 생략)"
+  "summary_translation": "summary 유형만 포함 — (A)(B)에 정답 선지 내용을 채운 완성된 요약문 전체를 자연스러운 한글로 번역하되 (A)(B) 해당 구절은 **이렇게 bold 표시** (다른 유형은 키 자체 생략)",
+  "grammar_points": ["grammar 유형만 포함 — 선지1 어법 포인트 한 줄", "선지2 어법 포인트 한 줄", "선지3 어법 포인트 한 줄", "선지4 어법 포인트 한 줄", "선지5 어법 포인트 한 줄"]
 }
 
 [선지 text 필드 절대 규칙]
@@ -1272,10 +1339,16 @@ ${selectedRules}
 - 그 외 모든 유형(topic_title, fill_blank, phrase_meaning, summary, vocab_blank, content_match, content_mismatch): choices text 필드에 반드시 완전한 영어 명사구/절/문장을 작성할 것. ①②③④⑤ 기호만 있는 선지 절대 금지.
 
 [choice_translations 필드 규칙]
-- flow, sentence_order, sentence_insertion 유형: choices가 기호/구조 표기일 뿐이므로 choice_translations 키 자체를 생략한다.
-- 그 외 모든 유형: choices와 정확히 같은 개수(5개), 같은 순서로 각 선지의 자연스러운 한글 번역을 작성한다. vocab_paraphrase/grammar처럼 선지가 "① word" 형식이면 그 단어의 뜻만 번역한다.
+- flow, sentence_order, sentence_insertion, grammar 유형: choice_translations 키 자체를 생략한다 (grammar는 번역 대신 grammar_points를 사용한다).
+- 그 외 모든 유형: choices와 정확히 같은 개수(5개), 같은 순서로 각 선지의 자연스러운 한글 번역을 작성한다. vocab_paraphrase처럼 선지가 "① word" 형식이면 그 단어의 뜻만 번역한다.
 
-[summary_translation 필드 규칙]
+[grammar_points 필드 규칙]
+- grammar 유형에서만 포함하고, 그 외 유형은 키 자체를 생략한다.
+- choices와 정확히 같은 개수(5개), 같은 순서로 각 선지(밑줄 친 부분)가 어떤 어법 포인트를 테스트하는지 한 줄로 요약한다.
+- 선지의 한글 번역이 아니라, 해당 구조가 왜 맞는지/틀렸는지의 핵심 문법 규칙만 짧게 쓴다.
+- 정답(오류) 선지는 "필요한 올바른 형태 + 이유"를 쓰고, 나머지 오답 선지는 "현재 형태가 맞는 이유"를 쓴다.
+- 형식 예시: "관계대명사 that 필요 (관계절 안에서 목적어 역할)", "병렬구조상 Ving 형태 맞음", "분사구문 능동 관계로 presenting 맞음", "whether로 수정 필요 (명사절 접속사)".
+- 기호(①~⑤)나 번호는 포함하지 말 것 — 화면에 표시할 때 별도로 붙인다.
 - summary 유형에서만 포함하고, 그 외 유형은 키 자체를 생략한다.
 - question_text의 요약문에서 (A)(B) 빈칸을 정답 선지("(A) ... --- (B) ...")의 내용으로 채운 "완성된 요약문 전체 문장"을 번역 대상으로 한다 (빈칸이 남은 문장을 번역하지 말 것).
 - 번역 문장 안에서 (A)에 해당하는 정답 내용을 번역한 부분과 (B)에 해당하는 정답 내용을 번역한 부분을 각각 **마크다운 bold** 문법(별표 2개)으로 감싸서 표시한다. 예: "...이는 **자율성을 지지하는** 지도를 특징으로 하며, 이는 ... **자기 주도적으로 삶을 설계하는** 능력의 발달을 가능하게 한다." (A)(B) 문구 자체나 괄호는 쓰지 말고, 해당 의미를 담은 한글 구절만 감싼다.
@@ -1553,10 +1626,15 @@ function logGenerationAttempt(questionType: string, model: string, attempts: num
 
 // "변형 지문으로" 선택 시, 원문을 그대로 쓰지 않고 어휘·표현을 바꿔쓴 새 지문을 만들어
 // 그걸 기준으로 문제를 생성한다 — 내용·논리 구조·길이는 원문과 동일하게 유지한다.
-async function transformPassageText(client: OpenAI, text: string): Promise<string> {
+async function transformPassageText(client: OpenAI, text: string, academyId?: string): Promise<string> {
+  const startedAt = Date.now();
+  // gpt-6.2-sol 실측 테스트 대상에 변형 지문도 포함 (추론 강도 Medium).
+  const model = 'gpt-6.2-sol';
+  const reasoningEffort = 'medium' as const;
   const res = await client.chat.completions.create({
-    model: 'gpt-5.1',
-    max_completion_tokens: 2000,
+    model,
+    max_completion_tokens: 6000, // 2000(원본 생성분) + 추론 토큰 예산(Medium≈4000)
+    reasoning_effort: reasoningEffort,
     messages: [{
       role: 'user',
       content: `다음 영어 지문을 같은 주제·논리 구조·분량을 유지하면서 어휘와 표현만 바꿔 다시 써라(paraphrase).
@@ -1569,6 +1647,11 @@ async function transformPassageText(client: OpenAI, text: string): Promise<strin
 ${text}
 === 원문 끝 ===`,
     }],
+  });
+  logAiUsage({
+    feature: 'exam_question', questionType: 'passage_transform', model, step: 'transform',
+    usage: res.usage, durationMs: Date.now() - startedAt, academyId,
+    finishReason: res.choices[0]?.finish_reason, requestId: randomUUID(), reasoningEffort,
   });
   const result = res.choices[0]?.message?.content?.trim();
   if (!result) throw new Error('변형 지문 생성 실패');
@@ -1696,7 +1779,7 @@ export async function POST(request: Request) {
     // 원문으로 진행하되, 이미 차감한 변형 비용만 환불한다.
     if (wantsTransform) {
       try {
-        text = await transformPassageText(client, text);
+        text = await transformPassageText(client, text, academy_id);
       } catch (e) {
         console.error('[generate-exam-questions] 변형 지문 생성 실패, 원문으로 진행:', e);
         if (academy_id && transformCost > 0) {
@@ -1719,8 +1802,20 @@ export async function POST(request: Request) {
 
     const CIRCLES = ['①','②','③','④','⑤'];
 
-    const TYPE_MODEL_MAP: Record<string, string> = {
-      grammar: 'gpt-5.6-luna',
+    // gpt-6.2-sol 실측 테스트용 — 일부 유형만 임시로 교체 (추론 강도 Medium)
+    const TYPE_MODEL_MAP: Record<string, { model: string; reasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' }> = {
+      grammar: { model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
+      topic_title: { model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
+      fill_blank: { model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
+      summary: { model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
+      phrase_meaning: { model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
+      vocab_paraphrase: { model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
+      vocab_blank: { model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
+      flow: { model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
+      sentence_order: { model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
+      sentence_insertion: { model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
+      content_match: { model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
+      content_mismatch: { model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
     };
     const DEFAULT_MODEL = 'gpt-5.1';
 
@@ -1729,9 +1824,19 @@ export async function POST(request: Request) {
       sentence_order: 3000,
     };
     const DEFAULT_TOKENS = 2500;
+    // 추론 모델은 보이는 JSON 출력 전에 내부 추론 토큰도 같은 max_completion_tokens 한도
+    // 안에서 소비한다 — 기존 유형별 토큰 한도만 쓰면 추론 도중 한도에 걸려 응답이 잘리고
+    // (finish_reason: 'length') JSON 파싱 실패 → 재시도 → 또 잘림으로 토큰만 날아갈 수 있다.
+    // 그래서 reasoning_effort가 설정된 호출엔 강도별 여유분을 추가로 얹어준다.
+    const REASONING_TOKEN_BUDGET: Record<string, number> = {
+      low: 1500, medium: 4000, high: 8000, xhigh: 15000, max: 25000,
+    };
 
     // 유형별 개별 생성 + 검증 (난이도 파라미터 추가)
     const generateForType = async (questionType: string, difficulty: 'a2' | 'b1' | 'b2' | 'c1' | 'c2'): Promise<ExamQuestion | null> => {
+      // 이번 "1번 생성"에 속한 모든 호출(분석+생성, 재시도 포함)을 하나로 묶어서 집계할 수 있도록
+      // 공통 id를 부여한다 — 없으면 재시도할 때마다 별개의 "건"으로 잡혀 평균 원가가 왜곡된다.
+      const requestId = randomUUID();
       const MAX_RETRIES = (questionType === 'grammar' || questionType === 'vocab_paraphrase' || questionType === 'sentence_order' || questionType === 'phrase_meaning') ? 4 : 4;
       // grammar는 오류 위치를 AI가 결정하므로 targetAnswer 강제 불가
       // sentence_order는 셔플 전 항상 answer=1 고정 → AI가 (A)→(B)→(C) 순서를 정답으로 작성하도록 강제
@@ -1741,7 +1846,9 @@ export async function POST(request: Request) {
       const targetAnswer = (questionType === 'grammar' || questionType === 'sentence_insertion')
         ? undefined
         : (questionType === 'sentence_order' ? 1 : Math.floor(Math.random() * 5) + 1);
-      const model = TYPE_MODEL_MAP[questionType] ?? DEFAULT_MODEL;
+      const modelConfig = TYPE_MODEL_MAP[questionType];
+      const model = modelConfig?.model ?? DEFAULT_MODEL;
+      const reasoningEffort = modelConfig?.reasoningEffort;
       const isMultiStep = MULTI_STEP_TYPES.has(questionType);
       // 이 유형이 몇 번째 시도에서 끝났는지(성공이든 포기든) 기록해서 재시도 빈도를 추적한다.
       // for 루프 안의 수많은 return null 지점을 전부 건드리지 않아도, try/finally는 어느
@@ -1760,10 +1867,17 @@ export async function POST(request: Request) {
             const analysisPrompt = buildAnalysisPrompt(text, questionType, targetAnswer);
             let analysis = '';
             try {
+              const step1StartedAt = Date.now();
               const step1 = await client.chat.completions.create({
                 model,
-                max_completion_tokens: 1500,
+                max_completion_tokens: 1500 + (reasoningEffort ? REASONING_TOKEN_BUDGET[reasoningEffort] ?? 4000 : 0),
                 messages: [{ role: 'user' as const, content: analysisPrompt }],
+                ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+              });
+              logAiUsage({
+                feature: 'exam_question', questionType, model, step: 'analysis',
+                usage: step1.usage, durationMs: Date.now() - step1StartedAt, academyId: academy_id,
+                finishReason: step1.choices[0]?.finish_reason, reasoningEffort, requestId,
               });
               analysis = step1.choices[0]?.message?.content ?? '';
               console.log(`[${questionType}] Step1 분석 완료 (${analysis.length}자)`);
@@ -1788,10 +1902,17 @@ export async function POST(request: Request) {
             messages = [{ role: 'user', content: buildExamPrompt(text, [questionType], difficulty, targetAnswer) }];
           }
 
+          const genStartedAt = Date.now();
           const response = await client.chat.completions.create({
             model,
-            max_completion_tokens: TYPE_TOKENS_MAP[questionType] ?? DEFAULT_TOKENS,
+            max_completion_tokens: (TYPE_TOKENS_MAP[questionType] ?? DEFAULT_TOKENS) + (reasoningEffort ? REASONING_TOKEN_BUDGET[reasoningEffort] ?? 4000 : 0),
             messages,
+            ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+          });
+          logAiUsage({
+            feature: 'exam_question', questionType, model, step: 'generate',
+            usage: response.usage, durationMs: Date.now() - genStartedAt, academyId: academy_id,
+            finishReason: response.choices[0]?.finish_reason, reasoningEffort, requestId,
           });
           const rawText = response.choices[0]?.message?.content ?? '';
           const parsed = JSON.parse(extractJson(rawText)) as { questions: ExamQuestion[] };
@@ -2157,11 +2278,13 @@ export async function POST(request: Request) {
           }
         }
 
-        // symbol-only 유형은 choices가 번역 대상이 아니므로, 혹시 AI가 지시를 무시하고
+        // symbol-only 유형·grammar는 choices가 번역 대상이 아니므로, 혹시 AI가 지시를 무시하고
         // choice_translations를 끼워 넣었더라도 제거해 PDF에 어색하게 노출되지 않게 한다.
-        if (SYMBOL_ONLY_CHOICE_TYPES.has(questionType)) delete q!.choice_translations;
+        if (SYMBOL_ONLY_CHOICE_TYPES.has(questionType) || questionType === 'grammar') delete q!.choice_translations;
         // summary_translation은 summary 유형 전용 필드 — 다른 유형에 잘못 포함됐다면 제거.
         if (questionType !== 'summary') delete q!.summary_translation;
+        // grammar_points는 grammar 유형 전용 필드 — 다른 유형에 잘못 포함됐다면 제거.
+        if (questionType !== 'grammar') delete q!.grammar_points;
 
         succeeded = true;
         return q;
