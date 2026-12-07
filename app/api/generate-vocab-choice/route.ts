@@ -142,7 +142,7 @@ export async function POST(request: Request) {
           p_academy_id: academy_id,
           p_amount: price,
           p_feature_key: 'vocab_choice',
-          p_description: '어휘 선택 문제 생성',
+          p_description: `어휘 선택 문제 생성 {{diff:${difficulty || 'b2'}}}`,
         });
         if (deductError) {
           if (deductError.message?.includes('INSUFFICIENT_CON')) {

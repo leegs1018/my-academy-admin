@@ -1758,11 +1758,12 @@ export async function POST(request: Request) {
         // 슈퍼어드민 콘 사용 이력의 "내용"에 실제 사용한 유형 목록을 보여주기 위해
         // [대괄호]로 감싸 파싱 가능한 형태로 함께 남긴다.
         const typesUsedLabel = [...new Set(enabledConfigs.map(c => TYPE_LABELS[c.type] ?? c.type))].join(', ');
+        const diffUsed = [...new Set(enabledConfigs.map(c => c.difficulty))].join(',');
         const { error: deductError } = await supabaseAdmin.rpc('deduct_con', {
           p_academy_id: academy_id,
           p_amount: totalCost,
           p_feature_key: examFeatureKey,
-          p_description: `${examFeatureDesc} [${typesUsedLabel}] (${totalQuestions}문제 × ${avgPrice}C${transformNote})`,
+          p_description: `${examFeatureDesc} [${typesUsedLabel}] (${totalQuestions}문제 × ${avgPrice}C${transformNote}) {{diff:${diffUsed}}}`,
         });
         if (deductError) {
           if (deductError.message?.includes('INSUFFICIENT_CON')) {

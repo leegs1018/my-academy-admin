@@ -13,6 +13,30 @@ interface Transaction {
   description: string;
   created_at: string;
   created_by: string | null;
+  difficulty?: string;
+}
+
+const DIFF_LABELS: Record<string, string> = {
+  a2: '최하', b1: '하', b2: '중', c1: '상', c2: '최상',
+};
+
+// 생성 요청 시 description에 {{diff:b2,c1}} 형태로 심어둔 난이도 코드를 분리해 보여준다.
+function extractDiffMarker(desc: string | null): { clean: string; diffCodes: string[] } {
+  if (!desc) return { clean: '-', diffCodes: [] };
+  const m = desc.match(/\{\{diff:([^}]+)\}\}/);
+  if (!m) return { clean: desc, diffCodes: [] };
+  const diffCodes = [...new Set(m[1].split(',').map(s => s.trim()).filter(Boolean))];
+  const clean = desc.replace(/\s*\{\{diff:[^}]+\}\}/, '').trim();
+  return { clean, diffCodes };
+}
+
+function DifficultyBadge({ codes }: { codes: string[] }) {
+  if (codes.length === 0) return <span className="text-slate-600">-</span>;
+  return (
+    <span className="text-[11px] font-black text-slate-400">
+      {codes.map(c => DIFF_LABELS[c] ?? c).join('/')}
+    </span>
+  );
 }
 
 interface Summary {
@@ -222,7 +246,11 @@ export default function ConHistoryPage() {
       const res = await fetch(`/api/superadmin/con-history?${params}`);
       if (!res.ok) throw new Error(`서버 오류 (${res.status})`);
       const data = await res.json();
-      setTransactions(data.transactions || []);
+      const processed: Transaction[] = (data.transactions || []).map((t: Transaction) => {
+        const { clean, diffCodes } = extractDiffMarker(t.description);
+        return { ...t, description: clean, difficulty: diffCodes.join(',') };
+      });
+      setTransactions(processed);
       setTotal(data.total || 0);
       setSummary(data.summary ? { by_feature: {}, ...data.summary } : { total_charge: 0, total_deduct: 0, by_feature: {} });
       setPage(p);
@@ -394,6 +422,7 @@ export default function ConHistoryPage() {
                 <th className="py-3 px-4 text-center text-xs font-black text-slate-500 whitespace-nowrap">유형</th>
                 <th className="py-3 px-4 text-left text-xs font-black text-slate-500 whitespace-nowrap">기능</th>
                 <th className="py-3 px-4 text-left text-xs font-black text-slate-500 whitespace-nowrap">내용</th>
+                <th className="py-3 px-4 text-center text-xs font-black text-slate-500 whitespace-nowrap">난이도</th>
                 <th className="py-3 px-4 text-right text-xs font-black text-slate-500 whitespace-nowrap">금액</th>
                 <th className="py-3 px-4 text-right text-xs font-black text-slate-500 whitespace-nowrap">잔액</th>
               </tr>
@@ -433,6 +462,9 @@ export default function ConHistoryPage() {
                       );
                     })()}
                   </td>
+                  <td className="py-3 px-4 text-center whitespace-nowrap">
+                    <DifficultyBadge codes={t.difficulty ? t.difficulty.split(',').filter(Boolean) : []} />
+                  </td>
                   <td className="py-3 px-4 text-right font-black whitespace-nowrap">
                     <span className={t.type === 'charge' ? 'text-emerald-400' : 'text-red-400'}>
                       {t.type === 'charge' ? '+' : '-'}{t.amount.toLocaleString()} C
@@ -443,7 +475,7 @@ export default function ConHistoryPage() {
               ))}
               {!loading && displayRows.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-16 text-center text-slate-600 font-bold">이력이 없습니다</td>
+                  <td colSpan={8} className="py-16 text-center text-slate-600 font-bold">이력이 없습니다</td>
                 </tr>
               )}
             </tbody>

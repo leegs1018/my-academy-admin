@@ -976,7 +976,7 @@ export async function POST(request: Request) {
           p_academy_id: academy_id,
           p_amount: totalCost,
           p_feature_key: featureKey,
-          p_description: batchId ? `${baseDesc} {{batch:${batchId}}}` : baseDesc,
+          p_description: `${baseDesc}${batchId ? ` {{batch:${batchId}}}` : ''} {{diff:${difficulty || 'b2'}}}`,
         });
         if (deductError) {
           if (deductError.message?.includes('INSUFFICIENT_CON')) {
