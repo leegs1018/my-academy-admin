@@ -318,8 +318,14 @@ export default function GradeInputPage() {
             if (found) {
               scores[i] = (found.score === 0 || found.score === null) ? '' : found.score.toString();
               if (found.test_date) {
-                actualSessions[i].fullDate = found.test_date;
-                actualSessions[i].label = formatShortDate(found.test_date);
+                // 클래스 요일 설정이 바뀌어 저장된 날짜가 더 이상 현재 스케줄에 해당하지 않으면
+                // 옛 날짜를 쓰지 않고 새로 계산한 날짜(actualSessions[i].fullDate)를 그대로 쓴다.
+                const [fy, fm, fd] = found.test_date.split('-').map(Number);
+                const foundDow = new Date(fy, fm - 1, fd).getDay();
+                if (targetDays.includes(foundDow)) {
+                  actualSessions[i].fullDate = found.test_date;
+                  actualSessions[i].label = formatShortDate(found.test_date);
+                }
               }
             }
           });
