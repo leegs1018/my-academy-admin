@@ -44,6 +44,15 @@ const SECTIONS = [
       { key: 'KAKAO_TEMPLATE_GRADE_ID',     label: '성적 알림 템플릿 코드 (tplCode)' },
     ],
   },
+  {
+    title: '💬 카카오 알림톡 설정 (플랫폼 알림 — CON EDU 공식 채널)',
+    fields: [
+      { key: 'KAKAO_TEMPLATE_SIGNUP_ID',  label: '회원가입 완료 템플릿 코드 (tplCode)' },
+      { key: 'KAKAO_TEMPLATE_CHARGE_ID',  label: 'CON 충전 완료 템플릿 코드 (tplCode)' },
+      { key: 'KAKAO_TEMPLATE_INQUIRY_ID', label: '문의 답변 완료 템플릿 코드 (tplCode)' },
+      { key: 'KAKAO_TEMPLATE_REPORT_ID',  label: '문제 신고 처리결과 템플릿 코드 (tplCode)' },
+    ],
+  },
 ];
 
 export default function SiteSettingsPage() {

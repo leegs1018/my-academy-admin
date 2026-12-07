@@ -21,12 +21,17 @@ export async function GET(request: NextRequest) {
 
   const { data, error } = await supabase
     .from('inquiries')
-    .select('*')
+    .select('*, inquiry_replies(id, content, created_at)')
     .eq('academy_id', user.id)
     .order('created_at', { ascending: false });
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ inquiries: data });
+  const inquiries = (data ?? []).map(i => ({
+    ...i,
+    replies: (i.inquiry_replies ?? []).sort((a: { created_at: string }, b: { created_at: string }) =>
+      new Date(a.created_at).getTime() - new Date(b.created_at).getTime()),
+  }));
+  return NextResponse.json({ inquiries });
 }
 
 export async function POST(request: NextRequest) {

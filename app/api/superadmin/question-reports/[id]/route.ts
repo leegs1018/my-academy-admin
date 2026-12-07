@@ -2,6 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireSuperAdmin } from '../../_auth';
 import { createAdminClient } from '@/lib/supabase-admin';
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
+import { sendAlimtalk } from '@/lib/ppurio';
+
+const QUESTION_TYPE_LABELS: Record<string, string> = {
+  topic_title: '주제/제목', fill_blank: '빈칸 추론', summary: '요약문 완성', phrase_meaning: '어구 의미',
+  content_match: '내용 일치', content_mismatch: '내용 불일치', grammar: '어법',
+  vocab_paraphrase: '어휘-낱말쓰임', vocab_blank: '어휘(a)(b)빈칸', flow: '흐름',
+  sentence_order: '순서 배열', sentence_insertion: '문장 삽입',
+};
 
 export async function PATCH(
   request: NextRequest,
@@ -55,6 +63,28 @@ export async function PATCH(
     return NextResponse.json({ error: updateErr.message }, { status: 500 });
   }
 
+  const notifyReportResult = async () => {
+    try {
+      const { data: academy } = await db
+        .from('academy_config')
+        .select('academy_name, academy_phone, mobile')
+        .eq('user_id', report.academy_id)
+        .single();
+      const to = academy?.academy_phone || academy?.mobile;
+      if (to) {
+        await sendAlimtalk({
+          type: 'report_result',
+          to,
+          academyName: academy?.academy_name || '원장님',
+          reportSummary: `${QUESTION_TYPE_LABELS[report.question_type] ?? report.question_type} 문제 신고`,
+          result: action === 'approve' ? '승인' : '거절',
+        });
+      }
+    } catch (e) {
+      console.error('[question-reports PATCH] 알림톡 발송 실패:', e);
+    }
+  };
+
   // 승인 시 CON 환불 + 품질 저하 문제 DB 저장
   if (action === 'approve') {
     // CON 환불
@@ -81,8 +111,10 @@ export async function PATCH(
       user_email: report.user_email ?? '',
     });
 
+    await notifyReportResult();
     return NextResponse.json({ success: true, action: 'approved', new_balance: conData });
   }
 
+  await notifyReportResult();
   return NextResponse.json({ success: true, action: 'rejected' });
 }

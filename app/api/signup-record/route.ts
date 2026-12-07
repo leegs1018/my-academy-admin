@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase-admin';
-import { sendPpurioSms } from '@/lib/ppurio';
+import { sendPpurioSms, sendAlimtalk } from '@/lib/ppurio';
 
 // 신규 가입 보너스 CON을 con_transactions에 기록
 // RegisterContent / complete-profile 에서 가입 직후 호출
@@ -81,6 +81,27 @@ export async function POST(request: NextRequest) {
       }
     } catch {
       // 알림 실패는 가입 자체에 영향 없음
+    }
+
+    // 신규 가입 환영 알림톡 — 프로필 완성 보너스는 별도 호출(race 가능)이라 뺀, 가입 보너스 자체만 안내
+    try {
+      const { data: academyData } = await db
+        .from('academy_config')
+        .select('academy_name, academy_phone, mobile')
+        .eq('user_id', user.id)
+        .single();
+      const to = academyData?.academy_phone || academyData?.mobile;
+      if (to) {
+        await sendAlimtalk({
+          type: 'signup',
+          to,
+          academyName: academyData?.academy_name || '원장님',
+          signupDate: new Date().toLocaleDateString('ko-KR'),
+          bonusCon: base_amount + (referral_amount ?? 0),
+        });
+      }
+    } catch (e) {
+      console.error('[signup-record] 환영 알림톡 발송 실패:', e);
     }
 
     return NextResponse.json({ success: true });

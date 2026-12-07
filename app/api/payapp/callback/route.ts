@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { createAdminClient } from '@/lib/supabase-admin';
-import { sendPpurioSms } from '@/lib/ppurio';
+import { sendPpurioSms, sendAlimtalk } from '@/lib/ppurio';
 
 // pay_state=4: 결제 완료, pay_state=64: 환불/취소
 const REFUND_STATES = new Set(['3', '5', '64']);
@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
       return new Response('SUCCESS', { status: 200 });
     }
 
-    const { error } = await supabase.rpc('charge_con', {
+    const { data: newBalance, error } = await supabase.rpc('charge_con', {
       p_academy_id: userId,
       p_amount: totalCon,
       p_description: dupKey,
@@ -102,6 +102,12 @@ export async function POST(req: NextRequest) {
 
     console.log('[payapp/callback] CON 충전 완료:', userId, totalCon, 'CON');
 
+    const { data: academyData } = await supabase
+      .from('academy_config')
+      .select('academy_name, academy_phone, mobile')
+      .eq('user_id', userId)
+      .single();
+
     // 관리자 CON 결제 알림 SMS
     try {
       const { data: notifySetting } = await supabase
@@ -111,16 +117,28 @@ export async function POST(req: NextRequest) {
         .single();
       const adminPhone = notifySetting?.value?.trim();
       if (adminPhone) {
-        const { data: academyData } = await supabase
-          .from('academy_config')
-          .select('academy_name')
-          .eq('user_id', userId)
-          .single();
         const name = academyData?.academy_name || userId;
         await sendPpurioSms(adminPhone, `[CON EDU] 콘 충전\n${name}\n${totalCon}콘 충전`);
       }
     } catch {
       // 알림 실패는 결제 처리에 영향 없음
+    }
+
+    // 학원 본인에게 충전 완료 알림톡
+    try {
+      const to = academyData?.academy_phone || academyData?.mobile;
+      if (to) {
+        await sendAlimtalk({
+          type: 'charge',
+          to,
+          academyName: academyData?.academy_name || '원장님',
+          chargedAmount: totalCon,
+          balanceAfter: newBalance,
+          chargedAt: new Date().toLocaleString('ko-KR'),
+        });
+      }
+    } catch (e) {
+      console.error('[payapp/callback] 충전 알림톡 발송 실패:', e);
     }
 
     return new Response('SUCCESS', { status: 200 });

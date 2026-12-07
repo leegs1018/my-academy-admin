@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireSuperAdmin } from '../../_auth';
 import { createAdminClient } from '@/lib/supabase-admin';
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
+import { sendAlimtalk } from '@/lib/ppurio';
 
 export async function POST(request: NextRequest) {
   const authError = await requireSuperAdmin(request);
@@ -56,6 +57,27 @@ export async function POST(request: NextRequest) {
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  try {
+    const { data: academyData } = await db
+      .from('academy_config')
+      .select('academy_name, academy_phone, mobile')
+      .eq('user_id', academy_id)
+      .single();
+    const to = academyData?.academy_phone || academyData?.mobile;
+    if (to) {
+      await sendAlimtalk({
+        type: 'charge',
+        to,
+        academyName: academyData?.academy_name || '원장님',
+        chargedAmount: amount,
+        balanceAfter: data,
+        chargedAt: new Date().toLocaleString('ko-KR'),
+      });
+    }
+  } catch (e) {
+    console.error('[credits/add] 충전 알림톡 발송 실패:', e);
   }
 
   return NextResponse.json({ success: true, new_balance: data });

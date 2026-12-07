@@ -2,6 +2,12 @@
 
 import { useState, useEffect } from 'react';
 
+interface InquiryReply {
+  id: string;
+  content: string;
+  created_at: string;
+}
+
 interface Inquiry {
   id: number;
   title: string;
@@ -10,6 +16,7 @@ interface Inquiry {
   status: 'pending' | 'answered';
   created_at: string;
   answered_at: string | null;
+  replies: InquiryReply[];
 }
 
 export default function InquiriesPage() {
@@ -156,7 +163,17 @@ export default function InquiriesPage() {
                     <p className="text-xs text-indigo-300 font-bold mt-3">{new Date(selectedInquiry.answered_at).toLocaleString('ko-KR')}</p>
                   )}
                 </div>
-              ) : (
+              ) : null}
+
+              {selectedInquiry.replies?.map(r => (
+                <div key={r.id} className="bg-purple-50 border-2 border-purple-200 rounded-2xl p-4">
+                  <p className="text-xs font-black text-purple-600 mb-2">✅ 추가 답변</p>
+                  <p className="text-sm text-purple-900 font-medium whitespace-pre-wrap leading-relaxed">{r.content}</p>
+                  <p className="text-xs text-purple-300 font-bold mt-3">{new Date(r.created_at).toLocaleString('ko-KR')}</p>
+                </div>
+              ))}
+
+              {selectedInquiry.status !== 'answered' && (
                 <div className="bg-orange-50 border-2 border-orange-100 rounded-2xl p-4 text-center">
                   <p className="text-sm font-black text-orange-500">답변 대기 중입니다.</p>
                   <p className="text-xs text-orange-300 font-bold mt-1">관리자가 확인 후 답변을 등록합니다.</p>

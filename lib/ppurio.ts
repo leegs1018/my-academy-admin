@@ -19,7 +19,45 @@ export interface GradePayload {
   content2?: string; // 4~6과목
 }
 
-export type AlimtalkPayload = AttendancePayload | GradePayload;
+// 가입/충전/문의답변/신고처리 등 "플랫폼이 학원 원장님 본인에게" 보내는 알림 —
+// 학원별 카카오 채널이 아니라 CON EDU 공식 채널(site_settings 전역 설정)만 쓴다.
+export interface InquiryAnswerPayload {
+  type: 'inquiry_answered';
+  to: string;
+  academyName: string;
+  inquiryDate: string;
+  answerExcerpt: string;
+}
+
+export interface SignupPayload {
+  type: 'signup';
+  to: string;
+  academyName: string;
+  signupDate: string;
+  bonusCon: number;
+}
+
+export interface ChargePayload {
+  type: 'charge';
+  to: string;
+  academyName: string;
+  chargedAmount: number;
+  balanceAfter: number;
+  chargedAt: string;
+}
+
+export interface ReportResultPayload {
+  type: 'report_result';
+  to: string;
+  academyName: string;
+  reportSummary: string;
+  result: '승인' | '거절';
+  reason?: string;
+}
+
+export type AlimtalkPayload =
+  | AttendancePayload | GradePayload | InquiryAnswerPayload
+  | SignupPayload | ChargePayload | ReportResultPayload;
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -35,6 +73,8 @@ async function getPpurioConfig(academy_id?: string) {
       'PPURIO_API_KEY', 'PPURIO_ACCOUNT', 'PPURIO_SENDER_NUMBER',
       'KAKAO_SENDER_KEY', 'KAKAO_TEMPLATE_ARRIVAL_ID',
       'KAKAO_TEMPLATE_DEPARTURE_ID', 'KAKAO_TEMPLATE_GRADE_ID',
+      'KAKAO_TEMPLATE_SIGNUP_ID', 'KAKAO_TEMPLATE_CHARGE_ID',
+      'KAKAO_TEMPLATE_INQUIRY_ID', 'KAKAO_TEMPLATE_REPORT_ID',
     ]);
   const g: Record<string, string> = {};
   (globalData ?? []).forEach(row => { if (row.value) g[row.key] = row.value; });
@@ -66,6 +106,11 @@ async function getPpurioConfig(academy_id?: string) {
     arrivalTplCode:   a['KAKAO_TEMPLATE_ARRIVAL_ID']   || g['KAKAO_TEMPLATE_ARRIVAL_ID']   || process.env.KAKAO_TEMPLATE_ARRIVAL_ID,
     departureTplCode: a['KAKAO_TEMPLATE_DEPARTURE_ID'] || g['KAKAO_TEMPLATE_DEPARTURE_ID'] || process.env.KAKAO_TEMPLATE_DEPARTURE_ID,
     gradeTplCode:     a['KAKAO_TEMPLATE_GRADE_ID']     || g['KAKAO_TEMPLATE_GRADE_ID']     || process.env.KAKAO_TEMPLATE_GRADE_ID,
+    // 아래 4개는 학원별 설정이 아니라 CON EDU 공식 채널(전역) 전용 — academy_id를 넘기지 않고 호출한다.
+    signupTplCode:    g['KAKAO_TEMPLATE_SIGNUP_ID']    || process.env.KAKAO_TEMPLATE_SIGNUP_ID,
+    chargeTplCode:    g['KAKAO_TEMPLATE_CHARGE_ID']    || process.env.KAKAO_TEMPLATE_CHARGE_ID,
+    inquiryTplCode:   g['KAKAO_TEMPLATE_INQUIRY_ID']   || process.env.KAKAO_TEMPLATE_INQUIRY_ID,
+    reportTplCode:    g['KAKAO_TEMPLATE_REPORT_ID']    || process.env.KAKAO_TEMPLATE_REPORT_ID,
   };
 }
 
@@ -155,35 +200,75 @@ export async function sendAlimtalk(payload: AlimtalkPayload, academy_id?: string
     return { ok: false, error: '알림톡 채널이 아직 설정되지 않았습니다. 슈퍼어드민 사이트 설정에서 설정해주세요.' };
   }
 
+  const TPL_LABELS: Record<AlimtalkPayload['type'], string> = {
+    attendance: '등원/하원', grade: '성적', inquiry_answered: '문의 답변',
+    signup: '회원가입', charge: 'CON 충전', report_result: '문제 신고 처리결과',
+  };
+
   let tplCode: string | undefined;
-  if (payload.type === 'attendance') {
-    tplCode = payload.status === '등원' ? cfg.arrivalTplCode : cfg.departureTplCode;
-  } else {
-    tplCode = cfg.gradeTplCode;
+  switch (payload.type) {
+    case 'attendance': tplCode = payload.status === '등원' ? cfg.arrivalTplCode : cfg.departureTplCode; break;
+    case 'grade':      tplCode = cfg.gradeTplCode; break;
+    case 'inquiry_answered': tplCode = cfg.inquiryTplCode; break;
+    case 'signup':     tplCode = cfg.signupTplCode; break;
+    case 'charge':     tplCode = cfg.chargeTplCode; break;
+    case 'report_result': tplCode = cfg.reportTplCode; break;
   }
 
   if (!tplCode) {
-    const label = payload.type === 'attendance'
-      ? (payload.status === '등원' ? '등원' : '하원')
-      : '성적';
-    return { ok: false, error: `${label} 알림톡 템플릿이 설정되지 않았습니다.` };
+    return { ok: false, error: `${TPL_LABELS[payload.type]} 알림톡 템플릿이 설정되지 않았습니다.` };
   }
 
-  // attendance: var1=[*1*](학원명), var2=[*2*](날짜), name=[*이름*](학생명)
-  // grade:      var1=[*1*](학원명), var2=[*2*](날짜), var3=[*3*](성적내역), name=[*이름*](학생명)
-  const changeWord: Record<string, string> = payload.type === 'attendance'
-    ? { var1: truncate100(payload.academyName), var2: truncate100(payload.date) }
-    : { var1: truncate100(payload.academyName), var2: truncate100(payload.date), var3: truncate100(payload.content) };
-  if (payload.type === 'grade' && payload.content2) {
-    changeWord.var4 = truncate100(payload.content2);
+  // attendance:        var1=학원명, var2=날짜, name=학생명
+  // grade:             var1=학원명, var2=날짜, var3=성적내역, name=학생명
+  // inquiry_answered:  var1=학원명, var2=문의일, var3=답변 요약, name=학원명
+  // signup:            var1=학원명, var2=가입일, var3=지급 CON, name=학원명
+  // charge:            var1=학원명, var2=충전량, var3=충전후잔액, var4=충전일시, name=학원명
+  // report_result:     var1=학원명, var2=신고내용, var3=처리결과, var4=처리사유(없으면 빈 문자열), name=학원명
+  let changeWord: Record<string, string>;
+  let targetName: string;
+  let resendContent: string;
+  switch (payload.type) {
+    case 'attendance':
+      changeWord = { var1: truncate100(payload.academyName), var2: truncate100(payload.date) };
+      targetName = payload.studentName;
+      resendContent = `[${payload.academyName}] ${payload.studentName} ${payload.status} 알림\n${payload.date}`;
+      break;
+    case 'grade':
+      changeWord = { var1: truncate100(payload.academyName), var2: truncate100(payload.date), var3: truncate100(payload.content) };
+      if (payload.content2) changeWord.var4 = truncate100(payload.content2);
+      targetName = payload.studentName;
+      resendContent = `[${payload.academyName}]\n${payload.date} ${payload.studentName} 성적 리포트\n\n${payload.content}`;
+      break;
+    case 'inquiry_answered':
+      changeWord = { var1: truncate100(payload.academyName), var2: truncate100(payload.inquiryDate), var3: truncate100(payload.answerExcerpt) };
+      targetName = payload.academyName;
+      resendContent = `[CON EDU] 문의하신 내용에 답변이 등록되었습니다.\n${payload.inquiryDate}\n\n${payload.answerExcerpt}`;
+      break;
+    case 'signup':
+      changeWord = { var1: truncate100(payload.academyName), var2: truncate100(payload.signupDate), var3: String(payload.bonusCon) };
+      targetName = payload.academyName;
+      resendContent = `[CON EDU] 회원가입을 환영합니다!\n${payload.academyName}님, 지급 CON: ${payload.bonusCon}C`;
+      break;
+    case 'charge':
+      changeWord = {
+        var1: truncate100(payload.academyName), var2: String(payload.chargedAmount),
+        var3: String(payload.balanceAfter), var4: truncate100(payload.chargedAt),
+      };
+      targetName = payload.academyName;
+      resendContent = `[CON EDU] CON 충전이 완료되었습니다.\n충전량: ${payload.chargedAmount}C / 충전 후 잔액: ${payload.balanceAfter}C`;
+      break;
+    case 'report_result':
+      changeWord = {
+        var1: truncate100(payload.academyName), var2: truncate100(payload.reportSummary),
+        var3: payload.result, var4: payload.reason ? truncate100(`사유: ${payload.reason}`) : '',
+      };
+      targetName = payload.academyName;
+      resendContent = `[CON EDU] 신고하신 문제 처리 결과: ${payload.result}\n${payload.reportSummary}`;
+      break;
   }
 
   const token = await getToken(cfg.account, cfg.apiKey);
-
-  // 알림톡 실패 시 SMS 대체 발송 내용
-  const resendContent = payload.type === 'attendance'
-    ? `[${payload.academyName}] ${payload.studentName} ${payload.status} 알림\n${payload.date}`
-    : `[${payload.academyName}]\n${payload.date} ${payload.studentName} 성적 리포트\n\n${payload.content}`;
   const useResend = !!cfg.senderNumber;
 
   const res = await fetch(`${PPURIO_BASE}/kakao`, {
@@ -211,7 +296,7 @@ export async function sendAlimtalk(payload: AlimtalkPayload, academy_id?: string
       targets: [
         {
           to:         payload.to.replace(/-/g, ''),
-          name:       payload.studentName,
+          name:       targetName,
           changeWord,
         },
       ],

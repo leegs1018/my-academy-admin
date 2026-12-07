@@ -2,6 +2,12 @@
 
 import { useState, useEffect } from 'react';
 
+interface InquiryReply {
+  id: string;
+  content: string;
+  created_at: string;
+}
+
 interface Inquiry {
   id: number;
   academy_id: string;
@@ -13,6 +19,7 @@ interface Inquiry {
   status: 'pending' | 'answered';
   created_at: string;
   answered_at: string | null;
+  replies: InquiryReply[];
 }
 
 export default function SuperAdminInquiriesPage() {
@@ -23,6 +30,8 @@ export default function SuperAdminInquiriesPage() {
   const [submitting, setSubmitting] = useState(false);
   const [isEditingAnswer, setIsEditingAnswer] = useState(false);
   const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'answered'>('all');
+  const [newReply, setNewReply] = useState('');
+  const [submittingReply, setSubmittingReply] = useState(false);
 
   const fetchInquiries = () => {
     fetch('/api/superadmin/inquiries')
@@ -52,6 +61,26 @@ export default function SuperAdminInquiriesPage() {
       setIsEditingAnswer(false);
     } else {
       alert('답변 저장에 실패했습니다.');
+    }
+  };
+
+  const handleAddReply = async () => {
+    if (!selectedInquiry || !newReply.trim()) return;
+    setSubmittingReply(true);
+    const res = await fetch(`/api/superadmin/inquiries/${selectedInquiry.id}/replies`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: newReply }),
+    });
+    const json = await res.json().catch(() => ({})) as { reply?: InquiryReply; error?: string };
+    setSubmittingReply(false);
+    if (res.ok && json.reply) {
+      const reply = json.reply;
+      setInquiries(prev => prev.map(i => i.id === selectedInquiry.id ? { ...i, replies: [...i.replies, reply] } : i));
+      setSelectedInquiry(prev => prev ? { ...prev, replies: [...prev.replies, reply] } : null);
+      setNewReply('');
+    } else {
+      alert(json.error || '추가 답변 등록에 실패했습니다.');
     }
   };
 
@@ -157,6 +186,35 @@ export default function SuperAdminInquiriesPage() {
                       className="text-xs font-black text-slate-400 hover:text-white transition-colors">✏️ 수정</button>
                   </div>
                   <p className="text-sm text-white font-medium whitespace-pre-wrap leading-relaxed">{selectedInquiry.answer}</p>
+                </div>
+              )}
+
+              {/* 추가 답변 스레드 */}
+              {selectedInquiry.status === 'answered' && !isEditingAnswer && selectedInquiry.replies.map(r => (
+                <div key={r.id} className="bg-violet-900/20 border border-violet-800 rounded-2xl p-4">
+                  <p className="text-xs font-black text-violet-400 mb-2">추가 답변 · {new Date(r.created_at).toLocaleString('ko-KR')}</p>
+                  <p className="text-sm text-white font-medium whitespace-pre-wrap leading-relaxed">{r.content}</p>
+                </div>
+              ))}
+
+              {/* 추가 답변 작성 */}
+              {selectedInquiry.status === 'answered' && !isEditingAnswer && (
+                <div>
+                  <p className="text-xs font-black text-slate-500 mb-2">추가 답변 작성</p>
+                  <textarea
+                    rows={3}
+                    value={newReply}
+                    onChange={e => setNewReply(e.target.value)}
+                    placeholder="추가로 안내할 내용을 입력하세요..."
+                    className="w-full bg-slate-800 border-2 border-slate-700 rounded-xl px-4 py-3 text-sm font-bold text-white placeholder:text-slate-600 focus:border-violet-500 focus:outline-none resize-none"
+                  />
+                  <button
+                    onClick={handleAddReply}
+                    disabled={submittingReply || !newReply.trim()}
+                    className="mt-2 w-full py-2.5 font-black text-sm text-white bg-violet-600 hover:bg-violet-700 rounded-xl transition-all disabled:opacity-50"
+                  >
+                    {submittingReply ? '등록 중...' : '💬 추가 답변 등록'}
+                  </button>
                 </div>
               )}
 
