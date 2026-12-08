@@ -12,7 +12,7 @@ interface Academy {
 
 interface HistoryItem {
   id: string;
-  category: 'exam' | 'mock_exam' | 'vocab_choice' | 'mock_workbook' | 'pdf' | 'draft';
+  category: 'exam' | 'mock_exam' | 'vocab_choice' | 'mock_workbook' | 'pdf';
   categoryLabel: string;
   created_at: string;
   title: string;
@@ -20,7 +20,6 @@ interface HistoryItem {
   difficulty: string | null;
   questionPath: string | null;
   answerPath: string | null;
-  isDraft?: boolean;
 }
 
 const CATEGORY_FILTERS: { key: HistoryItem['category'] | 'all'; label: string }[] = [
@@ -30,7 +29,6 @@ const CATEGORY_FILTERS: { key: HistoryItem['category'] | 'all'; label: string }[
   { key: 'vocab_choice', label: '워크북(단어/문법)' },
   { key: 'mock_workbook', label: '워크북(모의고사)' },
   { key: 'pdf', label: '지문분석' },
-  { key: 'draft', label: '미저장(복구대기)' },
 ];
 
 const DIFF_LABELS: Record<string, string> = { a2: '최하', b1: '하', b2: '중', c1: '상', c2: '최상' };
@@ -102,32 +100,13 @@ export default function QuestionHistoryPage() {
     triggerDownload(blob, filename);
   };
 
-  const downloadDraftPdf = async (draftId: string, kind: 'question' | 'answer', filename: string) => {
-    const res = await fetch('/api/superadmin/draft-pdf', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ draftId, kind }),
-    });
-    if (!res.ok) {
-      const json = await res.json().catch(() => ({}));
-      throw new Error(json.error || 'PDF 생성 실패');
-    }
-    const blob = await res.blob();
-    triggerDownload(blob, filename);
-  };
-
   const handleDownloadOne = async (item: HistoryItem, kind: 'question' | 'answer') => {
+    const path = kind === 'question' ? item.questionPath : item.answerPath;
+    if (!path) return;
     setDownloadingId(`${item.id}_${kind}`);
     try {
       const suffix = kind === 'question' ? '문제' : '답안';
-      const filename = `${selected?.academy_name || '이력'}_${item.title}_${suffix}.pdf`;
-      if (item.isDraft) {
-        await downloadDraftPdf(item.id, kind, filename);
-      } else {
-        const path = kind === 'question' ? item.questionPath : item.answerPath;
-        if (!path) return;
-        await downloadPath(path, filename);
-      }
+      await downloadPath(path, `${selected?.academy_name || '이력'}_${item.title}_${suffix}.pdf`);
     } catch (e) {
       alert(e instanceof Error ? e.message : '다운로드 실패');
     } finally {
@@ -140,13 +119,6 @@ export default function QuestionHistoryPage() {
     setBulkDownloading(true);
     try {
       for (const item of filteredItems) {
-        if (item.isDraft) {
-          await downloadDraftPdf(item.id, 'question', `${selected?.academy_name || '이력'}_${item.title}_문제.pdf`);
-          await new Promise(r => setTimeout(r, 500));
-          await downloadDraftPdf(item.id, 'answer', `${selected?.academy_name || '이력'}_${item.title}_답안.pdf`);
-          await new Promise(r => setTimeout(r, 500));
-          continue;
-        }
         if (item.questionPath) {
           await downloadPath(item.questionPath, `${selected?.academy_name || '이력'}_${item.title}_문제.pdf`);
           await new Promise(r => setTimeout(r, 500));
@@ -252,9 +224,7 @@ export default function QuestionHistoryPage() {
                     return (
                       <tr key={item.id} className="border-t border-slate-800">
                         <td className="py-2 px-3 whitespace-nowrap">
-                          <span className={`text-[10px] font-black px-2 py-0.5 rounded border ${item.isDraft ? 'bg-amber-900/40 text-amber-300 border-amber-700' : 'bg-slate-800 text-slate-300 border-slate-700'}`}>
-                            {item.isDraft ? '⚠️ ' : ''}{item.categoryLabel}
-                          </span>
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">{item.categoryLabel}</span>
                         </td>
                         <td className="py-2 px-3">
                           <p className="font-black text-white">{item.title}</p>
@@ -266,22 +236,22 @@ export default function QuestionHistoryPage() {
                         <td className="py-2 px-3 text-center font-bold text-slate-500 whitespace-nowrap">{dateStr}</td>
                         <td className="py-2 px-3">
                           <div className="flex gap-1.5 justify-center">
-                            {(item.questionPath || item.isDraft) && (
+                            {item.questionPath && (
                               <button
                                 onClick={() => handleDownloadOne(item, 'question')}
                                 disabled={downloadingId === `${item.id}_question`}
                                 className="px-2 py-1 bg-indigo-100 hover:bg-indigo-200 text-indigo-700 rounded-lg text-xs font-black transition-all disabled:opacity-50"
                               >
-                                {item.isDraft ? (downloadingId === `${item.id}_question` ? '생성 중...' : '🛠️ 문제 PDF 생성') : '⬇️ 문제'}
+                                ⬇️ 문제
                               </button>
                             )}
-                            {(item.answerPath || item.isDraft) && (
+                            {item.answerPath && (
                               <button
                                 onClick={() => handleDownloadOne(item, 'answer')}
                                 disabled={downloadingId === `${item.id}_answer`}
                                 className="px-2 py-1 bg-violet-100 hover:bg-violet-200 text-violet-700 rounded-lg text-xs font-black transition-all disabled:opacity-50"
                               >
-                                {item.isDraft ? (downloadingId === `${item.id}_answer` ? '생성 중...' : '🛠️ 답안 PDF 생성') : '⬇️ 답안'}
+                                ⬇️ 답안
                               </button>
                             )}
                           </div>
