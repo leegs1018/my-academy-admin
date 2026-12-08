@@ -19,7 +19,7 @@ export async function POST(req: Request) {
         p_academy_id: academy_id,
         p_amount: price,
         p_feature_key: 'alimtalk',
-        p_description: `알림톡 발송 (${payload.type === 'grade' ? '성적' : '출결'} · ${(payload as any).studentName ?? ''})`,
+        p_description: `알림톡 발송 (${payload.type === 'grade' ? '성적' : payload.type === 'notice' ? '안내사항' : '출결'} · ${(payload as any).studentName ?? ''})`,
       });
       if (deductError) {
         console.error('[alimtalk/send] CON 차감 오류:', deductError.message);

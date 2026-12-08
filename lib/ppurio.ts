@@ -55,9 +55,17 @@ export interface ReportResultPayload {
   reason?: string;
 }
 
+export interface NoticePayload {
+  type: 'notice';
+  to: string;
+  academyName: string;
+  studentName: string;
+  content: string;
+}
+
 export type AlimtalkPayload =
   | AttendancePayload | GradePayload | InquiryAnswerPayload
-  | SignupPayload | ChargePayload | ReportResultPayload;
+  | SignupPayload | ChargePayload | ReportResultPayload | NoticePayload;
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -72,7 +80,7 @@ async function getPpurioConfig(academy_id?: string) {
     .in('key', [
       'PPURIO_API_KEY', 'PPURIO_ACCOUNT', 'PPURIO_SENDER_NUMBER',
       'KAKAO_SENDER_KEY', 'KAKAO_TEMPLATE_ARRIVAL_ID',
-      'KAKAO_TEMPLATE_DEPARTURE_ID', 'KAKAO_TEMPLATE_GRADE_ID',
+      'KAKAO_TEMPLATE_DEPARTURE_ID', 'KAKAO_TEMPLATE_GRADE_ID', 'KAKAO_TEMPLATE_NOTICE_ID',
       'KAKAO_TEMPLATE_SIGNUP_ID', 'KAKAO_TEMPLATE_CHARGE_ID',
       'KAKAO_TEMPLATE_INQUIRY_ID', 'KAKAO_TEMPLATE_REPORT_ID',
     ]);
@@ -84,7 +92,7 @@ async function getPpurioConfig(academy_id?: string) {
   if (academy_id) {
     const { data: ac } = await supabaseAdmin
       .from('academy_config')
-      .select('ppurio_account, ppurio_api_key, ppurio_sender_number, kakao_sender_key, kakao_template_arrival, kakao_template_departure, kakao_template_grade')
+      .select('ppurio_account, ppurio_api_key, ppurio_sender_number, kakao_sender_key, kakao_template_arrival, kakao_template_departure, kakao_template_grade, kakao_template_notice')
       .eq('user_id', academy_id)
       .single();
     if (ac) {
@@ -95,6 +103,7 @@ async function getPpurioConfig(academy_id?: string) {
       if (ac.kakao_template_arrival) a['KAKAO_TEMPLATE_ARRIVAL_ID']   = ac.kakao_template_arrival;
       if (ac.kakao_template_departure) a['KAKAO_TEMPLATE_DEPARTURE_ID'] = ac.kakao_template_departure;
       if (ac.kakao_template_grade)   a['KAKAO_TEMPLATE_GRADE_ID']     = ac.kakao_template_grade;
+      if (ac.kakao_template_notice)  a['KAKAO_TEMPLATE_NOTICE_ID']    = ac.kakao_template_notice;
     }
   }
 
@@ -106,6 +115,7 @@ async function getPpurioConfig(academy_id?: string) {
     arrivalTplCode:   a['KAKAO_TEMPLATE_ARRIVAL_ID']   || g['KAKAO_TEMPLATE_ARRIVAL_ID']   || process.env.KAKAO_TEMPLATE_ARRIVAL_ID,
     departureTplCode: a['KAKAO_TEMPLATE_DEPARTURE_ID'] || g['KAKAO_TEMPLATE_DEPARTURE_ID'] || process.env.KAKAO_TEMPLATE_DEPARTURE_ID,
     gradeTplCode:     a['KAKAO_TEMPLATE_GRADE_ID']     || g['KAKAO_TEMPLATE_GRADE_ID']     || process.env.KAKAO_TEMPLATE_GRADE_ID,
+    noticeTplCode:    a['KAKAO_TEMPLATE_NOTICE_ID']    || g['KAKAO_TEMPLATE_NOTICE_ID']    || process.env.KAKAO_TEMPLATE_NOTICE_ID,
     // 아래 4개는 학원별 설정이 아니라 CON EDU 공식 채널(전역) 전용 — academy_id를 넘기지 않고 호출한다.
     signupTplCode:    g['KAKAO_TEMPLATE_SIGNUP_ID']    || process.env.KAKAO_TEMPLATE_SIGNUP_ID,
     chargeTplCode:    g['KAKAO_TEMPLATE_CHARGE_ID']    || process.env.KAKAO_TEMPLATE_CHARGE_ID,
@@ -202,7 +212,7 @@ export async function sendAlimtalk(payload: AlimtalkPayload, academy_id?: string
 
   const TPL_LABELS: Record<AlimtalkPayload['type'], string> = {
     attendance: '등원/하원', grade: '성적', inquiry_answered: '문의 답변',
-    signup: '회원가입', charge: 'CON 충전', report_result: '문제 신고 처리결과',
+    signup: '회원가입', charge: 'CON 충전', report_result: '문제 신고 처리결과', notice: '안내사항',
   };
 
   let tplCode: string | undefined;
@@ -213,6 +223,7 @@ export async function sendAlimtalk(payload: AlimtalkPayload, academy_id?: string
     case 'signup':     tplCode = cfg.signupTplCode; break;
     case 'charge':     tplCode = cfg.chargeTplCode; break;
     case 'report_result': tplCode = cfg.reportTplCode; break;
+    case 'notice':     tplCode = cfg.noticeTplCode; break;
   }
 
   if (!tplCode) {
@@ -225,6 +236,7 @@ export async function sendAlimtalk(payload: AlimtalkPayload, academy_id?: string
   // signup:            var1=학원명, var2=가입일, var3=지급 CON, name=학원명
   // charge:            var1=학원명, var2=충전량, var3=충전후잔액, var4=충전일시, name=학원명
   // report_result:     var1=학원명, var2=신고내용, var3=처리결과, var4=처리사유(없으면 빈 문자열), name=학원명
+  // notice:            변수 없음(완전 고정 문구로 승인), name=학생명
   let changeWord: Record<string, string>;
   let targetName: string;
   let resendContent: string;
@@ -265,6 +277,11 @@ export async function sendAlimtalk(payload: AlimtalkPayload, academy_id?: string
       };
       targetName = payload.academyName;
       resendContent = `[CON EDU] 신고하신 문제 처리 결과: ${payload.result}\n${payload.reportSummary}`;
+      break;
+    case 'notice':
+      changeWord = {};
+      targetName = payload.studentName;
+      resendContent = `[${payload.academyName}]\n${payload.content}`;
       break;
   }
 

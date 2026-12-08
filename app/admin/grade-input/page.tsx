@@ -28,6 +28,7 @@ function getKoreanByteLength(str: string): number {
 type ActiveTab = 'input' | 'send' | 'logs';
 
 const DEFAULT_GRADE_HEADER = '[{학원}]\n{날짜} {이름} 성적 리포트';
+const DEFAULT_NOTICE_CONTENT = '[안내사항]\n단어시험에 미응시하거나 과제를 미완료한 경우, 0점으로 표기됩니다. 추후 개별등원으로 다시 점검하도록 하겠습니다.';
 
 interface GradeTemplate {
   id: string;
@@ -71,6 +72,8 @@ export default function GradeInputPage() {
   const [sendShowConfirmModal, setSendShowConfirmModal] = useState(false);
   const [sendResult, setSendResult] = useState<{total: number; success: number; fail: number} | null>(null);
   const [sendShowResultToast, setSendShowResultToast] = useState(false);
+  const [sendMode, setSendMode] = useState<'grade' | 'notice'>('grade');
+  const [noticeContent, setNoticeContent] = useState(DEFAULT_NOTICE_CONTENT);
 
   // ── 탭3: 발송 이력 ────────────────────────────────
   const [gradeLogs, setGradeLogs] = useState<any[]>([]);
@@ -229,8 +232,30 @@ export default function GradeInputPage() {
       });
   }, [sendSelectedSession, sendClassId, userId, classList, activeTab]);
 
-  // ── 탭2: 메시지 미리보기 재생성 ───────────────────
+  // ── 탭2: 안내사항 모드 미리보기 재생성 ─────────────
   useEffect(() => {
+    if (sendMode !== 'notice') return;
+    if (sendStudents.length === 0) {
+      setSendMessagePreviews([]);
+      return;
+    }
+    // 알림톡은 승인받은 문구 그대로(학원명 접두 없이) 보내야 해서 미리보기도 동일하게 맞춘다.
+    const message = sendMethod === 'alimtalk' ? DEFAULT_NOTICE_CONTENT : `[${academyName || '학원'}]\n${noticeContent}`;
+    const previews = sendStudents
+      .filter(s => sendSelectedStudentIds.has(s.id))
+      .map(student => ({
+        studentId: student.id,
+        studentName: student.name,
+        parentPhone: student.parent_phone || null,
+        studentPhone: student.student_phone || null,
+        message,
+      }));
+    setSendMessagePreviews(previews);
+  }, [sendMode, noticeContent, sendMethod, sendSelectedStudentIds, sendStudents, academyName]);
+
+  // ── 탭2: 성적 모드 메시지 미리보기 재생성 ──────────
+  useEffect(() => {
+    if (sendMode !== 'grade') return;
     if (!sendSelectedSession || sendStudents.length === 0) {
       setSendMessagePreviews([]);
       return;
@@ -267,7 +292,7 @@ export default function GradeInputPage() {
         };
       });
     setSendMessagePreviews(previews);
-  }, [sendSelectedStudentIds, sendSelectedCategoryIds, sendGradeMap, sendMaxScoreMap, sendShowMaxScore, sendSelectedSession, academyName, sendStudents, sendAvailableCategories, gradeHeaderTemplate]);
+  }, [sendMode, sendSelectedStudentIds, sendSelectedCategoryIds, sendGradeMap, sendMaxScoreMap, sendShowMaxScore, sendSelectedSession, academyName, sendStudents, sendAvailableCategories, gradeHeaderTemplate]);
 
   // ── 탭1 함수들 ────────────────────────────────────
   const fetchMaxScore = async (catId: string) => {
@@ -573,7 +598,14 @@ export default function GradeInputPage() {
             const res = await fetch('/api/alimtalk/send', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
+              body: JSON.stringify(sendMode === 'notice' ? {
+                type: 'notice',
+                to: phone,
+                academy_id: userId,
+                academyName,
+                studentName: preview.studentName,
+                content: DEFAULT_NOTICE_CONTENT,
+              } : {
                 type: 'grade',
                 to: phone,
                 academy_id: userId,
@@ -817,7 +849,7 @@ export default function GradeInputPage() {
             </div>
 
             {/* 2. 시험 날짜 선택 */}
-            {sendClassId && (
+            {sendClassId && sendMode === 'grade' && (
               <div className="bg-white rounded-3xl shadow-sm border border-gray-100 p-5">
                 <h3 className="text-sm font-black text-gray-600 mb-3">시험 날짜 선택</h3>
                 {sendAvailableSessions.length === 0 ? (
@@ -834,7 +866,7 @@ export default function GradeInputPage() {
             )}
 
             {/* 3. 학생 선택 */}
-            {sendSelectedSession && sendStudents.length > 0 && (
+            {(sendMode === 'notice' ? sendClassId : sendSelectedSession) && sendStudents.length > 0 && (
               <div className="bg-white rounded-3xl shadow-sm border border-gray-100 p-5">
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="text-sm font-black text-gray-600">학생 선택 <span className="text-indigo-500">{sendSelectedStudentIds.size}/{sendStudents.length}명</span></h3>
@@ -862,7 +894,7 @@ export default function GradeInputPage() {
             )}
 
             {/* 4. 과목 선택 */}
-            {sendSelectedSession && sendAvailableCategories.length > 0 && (
+            {sendMode === 'grade' && sendSelectedSession && sendAvailableCategories.length > 0 && (
               <div className="bg-white rounded-3xl shadow-sm border border-gray-100 p-5">
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="text-sm font-black text-gray-600">과목 선택</h3>
@@ -895,6 +927,40 @@ export default function GradeInputPage() {
           {/* 오른쪽 (1/3) */}
           <div className="space-y-4">
 
+            {/* 발송 모드 토글 */}
+            <div className="bg-white rounded-3xl shadow-sm border border-gray-100 p-1.5 flex gap-1.5">
+              <button onClick={() => setSendMode('grade')}
+                className={`flex-1 py-2.5 rounded-2xl text-sm font-black transition-all ${sendMode === 'grade' ? 'bg-indigo-600 text-white' : 'text-gray-400 hover:text-gray-600'}`}>
+                📊 성적 발송
+              </button>
+              <button onClick={() => setSendMode('notice')}
+                className={`flex-1 py-2.5 rounded-2xl text-sm font-black transition-all ${sendMode === 'notice' ? 'bg-indigo-600 text-white' : 'text-gray-400 hover:text-gray-600'}`}>
+                📢 안내사항 발송
+              </button>
+            </div>
+
+            {sendMode === 'notice' ? (
+              /* 안내사항 미리보기 */
+              <div className="bg-white rounded-3xl shadow-sm border border-gray-100 p-5">
+                <h3 className="text-sm font-black text-gray-600 mb-3">안내사항 내용</h3>
+                {sendMethod === 'alimtalk' ? (
+                  <>
+                    <div className="w-full border-2 border-gray-100 bg-gray-50 rounded-xl p-3 text-xs font-bold text-gray-500 leading-relaxed whitespace-pre-wrap">
+                      {DEFAULT_NOTICE_CONTENT}
+                    </div>
+                    <p className="text-[10px] text-gray-400 font-bold mt-2">알림톡은 승인된 문구만 발송할 수 있어 수정이 불가능합니다. 다른 내용은 문자로 보내주세요.</p>
+                  </>
+                ) : (
+                  <textarea
+                    value={noticeContent}
+                    onChange={e => setNoticeContent(e.target.value)}
+                    rows={5}
+                    className="w-full border-2 border-gray-200 rounded-xl p-3 text-xs font-bold focus:border-indigo-400 focus:outline-none resize-none text-gray-700 leading-relaxed"
+                  />
+                )}
+              </div>
+            ) : (
+            <>
             {/* 메시지 템플릿 */}
             <div className="bg-white rounded-3xl shadow-sm border border-gray-100 p-5">
               <h3 className="text-sm font-black text-gray-600 mb-3">메시지 템플릿</h3>
@@ -969,6 +1035,8 @@ export default function GradeInputPage() {
                 </div>
               </label>
             </div>
+            </>
+            )}
 
             {/* 수신자 유형 */}
             <div className="bg-white rounded-3xl shadow-sm border border-gray-100 p-5">

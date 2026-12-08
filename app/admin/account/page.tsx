@@ -73,6 +73,7 @@ export default function AccountPage() {
     kakao_template_arrival: '',
     kakao_template_departure: '',
     kakao_template_grade: '',
+    kakao_template_notice: '',
   });
   const [vipSaving, setVipSaving] = useState(false);
   const [vipMsg, setVipMsg] = useState('');
@@ -90,7 +91,7 @@ export default function AccountPage() {
     const loadDbData = async (uid: string) => {
       const { data } = await supabase
         .from('academy_config')
-        .select('academy_name, academy_phone, mobile, points, kiosk_code, own_referral_code, sms_enabled, ppurio_account, ppurio_api_key, ppurio_sender_number, kakao_sender_key, kakao_template_arrival, kakao_template_departure, kakao_template_grade')
+        .select('academy_name, academy_phone, mobile, points, kiosk_code, own_referral_code, sms_enabled, ppurio_account, ppurio_api_key, ppurio_sender_number, kakao_sender_key, kakao_template_arrival, kakao_template_departure, kakao_template_grade, kakao_template_notice')
         .eq('user_id', uid)
         .single();
       if (data) {
@@ -112,6 +113,7 @@ export default function AccountPage() {
           kakao_template_arrival:   data.kakao_template_arrival   || '',
           kakao_template_departure: data.kakao_template_departure || '',
           kakao_template_grade:     data.kakao_template_grade     || '',
+          kakao_template_notice:    data.kakao_template_notice    || '',
         });
         setInitialProfileComplete(!!name && (!!phone || !!mob));
       }
@@ -179,7 +181,7 @@ export default function AccountPage() {
 
     const { data } = await supabase
       .from('academy_config')
-      .select('academy_name, academy_phone, mobile, points, kiosk_code, own_referral_code, sms_enabled, ppurio_account, ppurio_api_key, ppurio_sender_number, kakao_sender_key, kakao_template_arrival, kakao_template_departure, kakao_template_grade')
+      .select('academy_name, academy_phone, mobile, points, kiosk_code, own_referral_code, sms_enabled, ppurio_account, ppurio_api_key, ppurio_sender_number, kakao_sender_key, kakao_template_arrival, kakao_template_departure, kakao_template_grade, kakao_template_notice')
       .eq('user_id', userId)
       .single();
 
@@ -202,6 +204,7 @@ export default function AccountPage() {
         kakao_template_arrival:   data.kakao_template_arrival   || '',
         kakao_template_departure: data.kakao_template_departure || '',
         kakao_template_grade:     data.kakao_template_grade     || '',
+        kakao_template_notice:    data.kakao_template_notice    || '',
       });
       setInitialProfileComplete(!!name && (!!phone || !!mob));
       // sms_marketing_agreed 별도 조회 (컬럼 미존재 시 쿼리 실패 방지)
@@ -626,6 +629,7 @@ export default function AccountPage() {
                 { key: 'kakao_template_arrival',   label: '등원 알림 템플릿 코드' },
                 { key: 'kakao_template_departure', label: '하원 알림 템플릿 코드' },
                 { key: 'kakao_template_grade',     label: '성적 알림 템플릿 코드' },
+                { key: 'kakao_template_notice',    label: '안내사항 알림 템플릿 코드' },
               ].map(f => (
                 <div key={f.key}>
                   <label className="block text-xs font-black text-gray-400 mb-1.5">{f.label}</label>
