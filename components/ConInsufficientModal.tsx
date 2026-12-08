@@ -70,7 +70,7 @@ export default function ConInsufficientModal({ isOpen, onClose, required, balanc
           </a>
           <div className="flex gap-3">
             <a
-              href="/admin/account"
+              href="/admin/con-history"
               className="flex-1 py-3 bg-gray-100 text-gray-700 font-black rounded-2xl hover:bg-gray-200 transition-all text-sm text-center"
             >
               충전 내역 보기
