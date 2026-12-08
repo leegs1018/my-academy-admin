@@ -50,7 +50,7 @@ export default function ConInsufficientModal({ isOpen, onClose, required, balanc
                 <span>📝</span> 사이트 문의하기
               </a>
               <a
-                href="http://pf.kakao.com/_xjxaExj"
+                href="http://pf.kakao.com/_NRNwX"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-2 text-xs font-black text-yellow-700 hover:text-yellow-800"
