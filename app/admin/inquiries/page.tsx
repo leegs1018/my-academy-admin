@@ -71,12 +71,22 @@ export default function InquiriesPage() {
           <h1 className="text-3xl font-black text-gray-800">💬 문의하기</h1>
           <p className="text-gray-400 font-bold mt-1">관리자에게 문의사항을 남겨주세요.</p>
         </div>
-        <button
-          onClick={() => setShowModal(true)}
-          className="bg-gray-900 hover:bg-gray-700 text-white px-6 py-3 rounded-2xl font-black shadow-lg transition-all active:scale-95"
-        >
-          문의 작성 ✏️
-        </button>
+        <div className="flex gap-3">
+          <a
+            href="http://pf.kakao.com/_NRNwX"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="bg-yellow-400 hover:bg-yellow-300 text-gray-900 px-6 py-3 rounded-2xl font-black shadow-lg transition-all active:scale-95"
+          >
+            카카오톡 문의하기 💬
+          </a>
+          <button
+            onClick={() => setShowModal(true)}
+            className="bg-gray-900 hover:bg-gray-700 text-white px-6 py-3 rounded-2xl font-black shadow-lg transition-all active:scale-95"
+          >
+            문의 작성 ✏️
+          </button>
+        </div>
       </div>
 
       <div className="space-y-3">
