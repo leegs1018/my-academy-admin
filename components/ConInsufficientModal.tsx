@@ -39,15 +39,15 @@ export default function ConInsufficientModal({ isOpen, onClose, required, balanc
           <div className="bg-yellow-50 border border-yellow-200 rounded-2xl p-4">
             <p className="text-xs font-black text-yellow-700 mb-1">CON 충전 안내</p>
             <p className="text-xs text-yellow-600 font-bold leading-relaxed">
-              100 CON = 10,000원<br />
-              충전은 아래 연락처로 문의해주세요.
+              1,000 CON = 10,000원<br />
+              충전은 CON 충전에서 가능합니다.
             </p>
             <div className="mt-3 space-y-1.5">
               <a
-                href="tel:031-903-8205"
+                href="/admin/inquiries"
                 className="flex items-center gap-2 text-xs font-black text-gray-700 hover:text-gray-900"
               >
-                <span>📞</span> 031-903-8205
+                <span>📝</span> 사이트 문의하기
               </a>
               <a
                 href="http://pf.kakao.com/_xjxaExj"
@@ -55,25 +55,33 @@ export default function ConInsufficientModal({ isOpen, onClose, required, balanc
                 rel="noopener noreferrer"
                 className="flex items-center gap-2 text-xs font-black text-yellow-700 hover:text-yellow-800"
               >
-                <span>💬</span> 카카오 채널 문의하기
+                <span>💬</span> 카카오 채널 &quot;CON EDU&quot; 문의하기
               </a>
             </div>
           </div>
         </div>
 
-        <div className="px-6 pb-6 flex gap-3">
-          <button
-            onClick={onClose}
-            className="flex-1 py-3 bg-gray-100 text-gray-700 font-black rounded-2xl hover:bg-gray-200 transition-all text-sm"
-          >
-            닫기
-          </button>
+        <div className="px-6 pb-6 flex flex-col gap-2">
           <a
-            href="/admin/account"
-            className="flex-1 py-3 bg-gray-900 text-white font-black rounded-2xl hover:bg-gray-800 transition-all text-sm text-center"
+            href="/admin/con-charge"
+            className="w-full py-3 bg-indigo-600 text-white font-black rounded-2xl hover:bg-indigo-500 transition-all text-sm text-center"
           >
-            충전 내역 보기
+            CON 충전
           </a>
+          <div className="flex gap-3">
+            <a
+              href="/admin/account"
+              className="flex-1 py-3 bg-gray-100 text-gray-700 font-black rounded-2xl hover:bg-gray-200 transition-all text-sm text-center"
+            >
+              충전 내역 보기
+            </a>
+            <button
+              onClick={onClose}
+              className="flex-1 py-3 bg-gray-100 text-gray-700 font-black rounded-2xl hover:bg-gray-200 transition-all text-sm"
+            >
+              닫기
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -1405,6 +1405,9 @@ function AiQuestionsContent() {
     autoSampleTriggeredRef.current = true;
     setShowAutoSampleNotice(true);
     startQuickSample();
+    // 체험 흐름에서는 유형 선택까지 직접 하지 않아도 바로 생성 결과를 볼 수 있도록
+    // 기본으로 "주제/제목 유형" 1개만 체크해둔다.
+    setTypeConfigs(prev => prev.map(c => c.type === 'topic_title' ? { ...c, enabled: true, count: 1 } : c));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
