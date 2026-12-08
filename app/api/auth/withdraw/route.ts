@@ -74,11 +74,25 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // 탈퇴 처리: 학원 데이터 삭제 → Auth 유저 삭제
+  // 탈퇴 처리: 학원이 소유한 데이터를 모두 정리한 후 Auth 유저를 삭제한다.
+  // academy_config만 지우고 넘어가면 con_transactions/inquiries 등에 남은 academy_id가
+  // auth.users를 참조하는 외래키와 충돌해 deleteUser가 실패하는 경우가 있었다.
+  const ACADEMY_OWNED_TABLES = [
+    'con_transactions', 'inquiries', 'students', 'classes', 'grades',
+    'exam_question_history', 'mock_exam_question_history', 'vocab_choice_history',
+    'mock_workbook_history', 'pdf_history', 'generated_question_drafts',
+    'generated_workbook_drafts', 'question_reports', 'payapp_pending_charges',
+    'grade_message_templates',
+  ];
+  for (const table of ACADEMY_OWNED_TABLES) {
+    const { error } = await admin.from(table).delete().eq('academy_id', user.id);
+    if (error) console.error(`[withdraw] ${table} 삭제 실패:`, error.message);
+  }
   await admin.from('academy_config').delete().eq('user_id', user.id);
 
   const { error: deleteError } = await admin.auth.admin.deleteUser(user.id);
   if (deleteError) {
+    console.error('[withdraw] deleteUser 실패:', deleteError.message);
     return NextResponse.json({ error: '탈퇴 처리 중 오류가 발생했습니다.' }, { status: 500 });
   }
 
