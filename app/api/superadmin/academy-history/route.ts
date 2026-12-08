@@ -14,7 +14,7 @@ const QUESTION_TYPE_LABELS: Record<string, string> = {
 
 interface HistoryItem {
   id: string;
-  category: 'exam' | 'mock_exam' | 'vocab_choice' | 'mock_workbook' | 'pdf';
+  category: 'exam' | 'mock_exam' | 'vocab_choice' | 'mock_workbook' | 'pdf' | 'draft';
   categoryLabel: string;
   created_at: string;
   title: string;
@@ -22,6 +22,7 @@ interface HistoryItem {
   difficulty: string | null;
   questionPath: string | null;
   answerPath: string | null;
+  isDraft?: boolean;
 }
 
 export async function GET(request: NextRequest) {
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest) {
 
   const db = createAdminClient();
 
-  const [examRes, mockExamRes, vocabRes, mockWbRes, pdfRes] = await Promise.all([
+  const [examRes, mockExamRes, vocabRes, mockWbRes, pdfRes, draftRes] = await Promise.all([
     db.from('exam_question_history')
       .select('id, created_at, title, passage_excerpt, question_types, difficulty, question_pdf_path, answer_pdf_path')
       .eq('academy_id', academyId).order('created_at', { ascending: false }),
@@ -49,6 +50,9 @@ export async function GET(request: NextRequest) {
     db.from('pdf_history')
       .select('id, created_at, title, passage_excerpt, passage_type, difficulty, pdf_path, answer_pdf_path')
       .eq('academy_id', academyId).order('created_at', { ascending: false }),
+    db.from('generated_question_drafts')
+      .select('id, created_at, source, title, mock_meta, question_types, difficulty, status')
+      .eq('academy_id', academyId).eq('status', 'pending').order('created_at', { ascending: false }),
   ]);
 
   const items: HistoryItem[] = [];
@@ -88,6 +92,18 @@ export async function GET(request: NextRequest) {
       id: r.id, category: 'pdf', categoryLabel: '지문분석', created_at: r.created_at,
       title: r.title || '(제목 없음)', subtitle: [r.passage_type, r.passage_excerpt?.slice(0, 50)].filter(Boolean).join(' · '),
       difficulty: r.difficulty, questionPath: r.pdf_path, answerPath: r.answer_pdf_path,
+    });
+  }
+
+  for (const r of draftRes.data ?? []) {
+    const types = (r.question_types ?? []).map((t: string) => QUESTION_TYPE_LABELS[t] ?? t).join(', ');
+    const meta = r.mock_meta as { year: string; grade: string; institution: string; numbers: string[] } | null;
+    const title = r.source === 'mock' && meta
+      ? `${meta.year}년 ${meta.grade} ${(meta.institution || '').split('/')[0]} ${(meta.numbers ?? []).join('·')}번`
+      : (r.title || '(직접입력)');
+    items.push({
+      id: r.id, category: 'draft', categoryLabel: '미저장(복구대기)', created_at: r.created_at,
+      title, subtitle: types, difficulty: r.difficulty, questionPath: null, answerPath: null, isDraft: true,
     });
   }
 
