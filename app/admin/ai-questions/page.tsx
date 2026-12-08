@@ -6,7 +6,7 @@ import { generateId } from '@/lib/uuid';
 import { supabase } from '@/lib/supabase';
 import { useProgressSimulator } from '@/lib/useProgressSimulator';
 import { trackEvent } from '@/lib/trackEvent';
-import { notifyConBalanceChanged } from '@/lib/conBalance';
+import { notifyConBalanceChanged, CON_BALANCE_CHANGED_EVENT } from '@/lib/conBalance';
 import ConInsufficientModal from '@/components/ConInsufficientModal';
 import ProgressBar from '@/components/ProgressBar';
 import {
@@ -1030,6 +1030,21 @@ function AiQuestionsContent() {
       .catch(() => { setPricingLoaded(true); });
   }, []);
 
+  // 생성 요청 전에 "선택한 지문·유형 조합이 잔액보다 비싸지 않은지" 미리 확인하기 위한
+  // 현재 CON 잔액 — 차감이 일어날 때마다(생성 성공/환불 등) 헤더와 동일한 이벤트로 갱신한다.
+  const [conBalance, setConBalance] = useState<number | null>(null);
+  const fetchConBalance = useCallback(async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) return;
+    const { data } = await supabase.from('academy_config').select('points').eq('user_id', session.user.id).single();
+    setConBalance(data?.points ?? 0);
+  }, []);
+  useEffect(() => {
+    fetchConBalance();
+    window.addEventListener(CON_BALANCE_CHANGED_EVENT, fetchConBalance);
+    return () => window.removeEventListener(CON_BALANCE_CHANGED_EVENT, fetchConBalance);
+  }, [fetchConBalance]);
+
   // ── 이력 조회 ──
   const fetchHistory = useCallback(async (query = searchQuery, date = searchDate) => {
     setHistoryLoading(true);
@@ -1513,10 +1528,23 @@ function AiQuestionsContent() {
 
   const handleMockGenerate = async () => {
     if (!mockAllPassagesReady || validConfigs.length === 0 || !mockSession) return;
+    const validKeys = mockSortedSelectedNumbers.filter(k => mockPassageMap[k]);
+
+    // 선택한 지문 수만큼 병렬로 생성 요청을 보내는데, 그중 하나라도 CON 부족으로 실패하면
+    // 이미 성공해 차감된 나머지 결과까지 전부 화면에 못 띄우고 버려지는 문제가 있었다.
+    // 그래서 요청을 보내기 전에 "전체 조합" 기준 예상 비용을 미리 계산해 잔액과 비교한다.
+    const perPassageCost = validConfigs.reduce((sum, c) =>
+      sum + (mockTypePricing[c.type] ?? typePricing[c.type] ?? 0) * Math.max(1, Math.min(3, c.count)), 0)
+      + (mockTransformPassage ? (mockTypePricing['passage_transform'] ?? 5) : 0);
+    const estimatedTotalCost = perPassageCost * validKeys.length;
+    if (conBalance !== null && estimatedTotalCost > conBalance) {
+      setConModal({ required: estimatedTotalCost, balance: conBalance });
+      return;
+    }
+
     const genStartedAt = Date.now();
     trackEvent('generation_clicked', { page: 'ai-questions', mode: 'mock' });
     setMockGenerating(true); setMockQuestions([]); setMockRevealedAnswers(new Set()); setMockAutoSaveStatus('idle');
-    const validKeys = mockSortedSelectedNumbers.filter(k => mockPassageMap[k]);
     let completedCount = 0;
     setMockProgress(`0/${validKeys.length}개 지문 생성 중...`);
     mockGenProgress.start(validKeys.length);
@@ -1845,6 +1873,18 @@ function AiQuestionsContent() {
     ].filter(t => t.length >= 50);
 
     if (validConfigs.length === 0 || allPassageTexts.length === 0) return;
+
+    // 모의고사 탭과 동일한 이유로, 여러 지문을 한꺼번에 돌릴 때 중간에 CON이 모자라
+    // 이미 성공한 결과까지 통째로 날아가지 않도록 요청 전에 예상 비용을 먼저 확인한다.
+    const perPassageCost = validConfigs.reduce((sum, c) =>
+      sum + (typePricing[c.type] ?? 0) * Math.max(1, Math.min(3, c.count)), 0)
+      + (transformPassage ? (typePricing['passage_transform'] ?? 5) : 0);
+    const estimatedTotalCost = perPassageCost * allPassageTexts.length;
+    if (conBalance !== null && estimatedTotalCost > conBalance) {
+      setConModal({ required: estimatedTotalCost, balance: conBalance });
+      return;
+    }
+
     const genStartedAt = Date.now();
     trackEvent('generation_clicked', { page: 'ai-questions', mode: 'input' });
     setLoading(true);

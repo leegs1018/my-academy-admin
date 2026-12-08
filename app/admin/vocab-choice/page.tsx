@@ -7,8 +7,9 @@ import Image from 'next/image';
 import { useProgressSimulator } from '@/lib/useProgressSimulator';
 import ProgressBar from '@/components/ProgressBar';
 import { trackEvent } from '@/lib/trackEvent';
-import { notifyConBalanceChanged } from '@/lib/conBalance';
+import { notifyConBalanceChanged, CON_BALANCE_CHANGED_EVENT } from '@/lib/conBalance';
 import { generateId } from '@/lib/uuid';
+import ConInsufficientModal from '@/components/ConInsufficientModal';
 
 // ─── types ────────────────────────────────────────────────────────────────────
 
@@ -3280,6 +3281,21 @@ export default function WorkbookPage() {
     }).catch(() => { setPricingLoaded(true); });
   }, []);
 
+  // 생성 요청 전에 예상 비용과 잔액을 비교하기 위한 CON 잔액 조회.
+  const [conBalance, setConBalance] = useState<number | null>(null);
+  const [conModal, setConModal] = useState<{ required: number; balance: number } | null>(null);
+  const fetchConBalance = useCallback(async () => {
+    const { data: { session: s } } = await supabase.auth.getSession();
+    if (!s) return;
+    const { data } = await supabase.from('academy_config').select('points').eq('user_id', s.user.id).single();
+    setConBalance(data?.points ?? 0);
+  }, []);
+  useEffect(() => {
+    fetchConBalance();
+    window.addEventListener(CON_BALANCE_CHANGED_EVENT, fetchConBalance);
+    return () => window.removeEventListener(CON_BALANCE_CHANGED_EVENT, fetchConBalance);
+  }, [fetchConBalance]);
+
   // Mock cascade selectors (학년 → 년도 → 시험명)
   useEffect(() => {
     supabase.from('mock_exam_passages').select('grade').order('grade', { ascending: true })
@@ -3394,6 +3410,16 @@ export default function WorkbookPage() {
     }
 
     const typesArray = [...selectedTypes];
+
+    // 유형 × 지문 수 조합의 예상 비용을 미리 계산해 잔액보다 비싸면 아예 요청을 보내지 않는다
+    // — 그래야 여러 지문/유형을 한꺼번에 돌리다 중간에 CON이 모자라 혼란스러워지는 상황을 막는다.
+    const pricingForTab = activeTab === 'input' ? wbDirectPricing : wbMockPricing;
+    const estimatedTotalCost = typesArray.reduce((sum, t) => sum + (pricingForTab[t] ?? 0), 0) * passageTexts.length;
+    if (conBalance !== null && estimatedTotalCost > conBalance) {
+      setConModal({ required: estimatedTotalCost, balance: conBalance });
+      return;
+    }
+
     const genStartedAt = Date.now();
     // 한 번의 "생성" 클릭에서 유형별로 나가는 여러 API 호출(서버측 임시 백업)을 하나의
     // 묶음으로 추적하기 위한 id — 복구 목록에 한 건으로 표시하고 한 번에 정리하는 데 쓴다.
@@ -3898,6 +3924,12 @@ export default function WorkbookPage() {
 
   return (
     <div className="min-h-screen bg-gray-50 pb-16">
+      <ConInsufficientModal
+        isOpen={!!conModal}
+        onClose={() => setConModal(null)}
+        required={conModal?.required ?? 0}
+        balance={conModal?.balance ?? 0}
+      />
       <div className="max-w-5xl mx-auto px-4 py-6 space-y-5">
 
         {/* Header */}

@@ -7,7 +7,8 @@ import { supabase } from '@/lib/supabase';
 import { useProgressSimulator } from '@/lib/useProgressSimulator';
 import ProgressBar from '@/components/ProgressBar';
 import { trackEvent } from '@/lib/trackEvent';
-import { notifyConBalanceChanged } from '@/lib/conBalance';
+import { notifyConBalanceChanged, CON_BALANCE_CHANGED_EVENT } from '@/lib/conBalance';
+import ConInsufficientModal from '@/components/ConInsufficientModal';
 
 function pdfErrorMessage(e: unknown): string {
   const msg = e instanceof Error ? e.message : '';
@@ -442,6 +443,21 @@ export default function PdfEditorPage() {
       .catch(() => {});
   }, []);
 
+  // 생성 요청 전에 예상 비용과 잔액을 비교하기 위한 CON 잔액 조회.
+  const [conBalance, setConBalance] = useState<number | null>(null);
+  const [conModal, setConModal] = useState<{ required: number; balance: number } | null>(null);
+  const fetchConBalance = useCallback(async () => {
+    const { data: { session: s } } = await supabase.auth.getSession();
+    if (!s) return;
+    const { data } = await supabase.from('academy_config').select('points').eq('user_id', s.user.id).single();
+    setConBalance(data?.points ?? 0);
+  }, []);
+  useEffect(() => {
+    fetchConBalance();
+    window.addEventListener(CON_BALANCE_CHANGED_EVENT, fetchConBalance);
+    return () => window.removeEventListener(CON_BALANCE_CHANGED_EVENT, fetchConBalance);
+  }, [fetchConBalance]);
+
   // ── Mock 캐스케이드 fetch (학년 → 년도 → 시험명) ──
   useEffect(() => {
     supabase.from('mock_exam_passages').select('grade').order('grade', { ascending: true })
@@ -765,9 +781,14 @@ export default function PdfEditorPage() {
   const handleMockGenerate = async () => {
     const sortedKeys = [...mockSelectedNumbers].sort(compareMockKeys);
     if (sortedKeys.length === 0 || mockLoading || !session) return;
+    const validKeys = sortedKeys.filter(k => mockPassageMap[k]);
+    const estimatedTotalCost = (mockWorkbookPrice ?? 0) * validKeys.length;
+    if (conBalance !== null && estimatedTotalCost > conBalance) {
+      setConModal({ required: estimatedTotalCost, balance: conBalance });
+      return;
+    }
     setMockLoading(true); setMockError(null); setMockResults([]); setActiveMockResultTab(0);
     setMockSaveStatusMap({}); setMockSavedSet(new Set()); setMockEditModeIdx(null); setMockEditedResults({});
-    const validKeys = sortedKeys.filter(k => mockPassageMap[k]);
     const resultSlots = new Array<WorkbookResult | null>(validKeys.length).fill(null);
     let completedCount = 0;
     setMockLoadingMsg(`0/${validKeys.length}개 지문 생성 중...`);
@@ -906,6 +927,13 @@ export default function PdfEditorPage() {
   const handleGenerate = async () => {
     const validPassages = passages.filter(p => effectiveText(p).trim().length >= 50);
     if (validPassages.length === 0 || loading) return;
+
+    const estimatedTotalCost = (pdfAnalysisPrice ?? 0) * validPassages.length;
+    if (conBalance !== null && estimatedTotalCost > conBalance) {
+      setConModal({ required: estimatedTotalCost, balance: conBalance });
+      return;
+    }
+
     const genStartedAt = Date.now();
     trackEvent('generation_clicked', { page: 'pdf-editor', passages: validPassages.length });
 
@@ -1078,6 +1106,7 @@ export default function PdfEditorPage() {
 
   return (
     <div className="pb-32">
+      <ConInsufficientModal isOpen={!!conModal} onClose={() => setConModal(null)} required={conModal?.required ?? 0} balance={conModal?.balance ?? 0} />
 
       {(loading || passages.some(p => p.ocrLoading)) && (
         <div className="no-print fixed inset-0 bg-indigo-900/60 backdrop-blur-md z-[200] flex items-center justify-center">
