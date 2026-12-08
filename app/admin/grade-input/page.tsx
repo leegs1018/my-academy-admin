@@ -399,6 +399,16 @@ export default function GradeInputPage() {
         const { error: insError } = await supabase.from('grades').insert(newGrades);
         if (insError) throw new Error(`저장 오류: ${insError.message} (code: ${insError.code})`);
       }
+      // 최대 점수는 과목별로 하나의 값만 쓰는 설정이므로, 지금 화면에 보이는 회차뿐
+      // 아니라 이 과목으로 이미 저장된 과거 회차 기록에도 똑같이 적용해 성적 발송
+      // 문자에서 예전 만점으로 보이는 일이 없도록 한다.
+      const { error: maxScoreError } = await supabase
+        .from('grades')
+        .update({ max_score: maxScore })
+        .eq('academy_id', userId)
+        .eq('category_id', selectedCategoryId)
+        .eq('class_id', selectedClassId);
+      if (maxScoreError) throw new Error(`만점 반영 오류: ${maxScoreError.message} (code: ${maxScoreError.code})`);
       alert('성적이 성공적으로 저장되었습니다! ✅');
       fetchMaxScore(selectedCategoryId);
     } catch (err) {
@@ -690,7 +700,7 @@ export default function GradeInputPage() {
                 className="border-2 border-indigo-50 rounded-xl px-4 py-2 bg-indigo-50/30 font-black text-indigo-700 outline-none text-sm">
                 {[...Array(12)].map((_, i) => <option key={i + 1} value={i + 1}>{i + 1}월</option>)}
               </select>
-              <div className="flex flex-col gap-0.5 text-center bg-amber-50/50 px-3 py-1 rounded-xl border border-amber-100">
+              <div className="flex flex-col gap-0.5 text-center bg-amber-50/50 px-3 py-1 rounded-xl border border-amber-100" title="저장 시 이 과목의 모든 회차(과거 포함)에 동일하게 적용됩니다">
                 <span className="text-[9px] font-black text-amber-500 uppercase">Max Score</span>
                 <input type="number" value={maxScore} onChange={(e) => setMaxScore(Number(e.target.value))}
                   className="w-12 bg-transparent font-black text-amber-600 text-center outline-none text-sm" />
