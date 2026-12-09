@@ -296,10 +296,12 @@ export default function MockExamWorkbookPage() {
     } else {
       setSelectedNumbers(prev => [...prev, num]);
       setLoadingNumbers(prev => new Set([...prev, num]));
+      // 같은 (연도/학년/시험명/번호)로 지문이 중복 저장돼 있어도 조회가 실패하지
+      // 않도록 .single() 대신 최신 1건만 가져온다.
       const { data } = await supabase.from('mock_exam_passages').select('passage_text')
         .eq('year', parseInt(selectedYear)).eq('grade', selectedGrade).eq('institution', selectedInstitution)
-        .eq('question_number', parseInt(num)).single();
-      const text = (data?.passage_text ?? '').replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
+        .eq('question_number', parseInt(num)).order('created_at', { ascending: false }).limit(1);
+      const text = (data?.[0]?.passage_text ?? '').replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
       setPassageMap(prev => ({ ...prev, [num]: text }));
       setLoadingNumbers(prev => { const next = new Set(prev); next.delete(num); return next; });
     }

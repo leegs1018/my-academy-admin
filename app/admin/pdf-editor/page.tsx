@@ -732,10 +732,13 @@ export default function PdfEditorPage() {
     } else {
       setMockSelectedNumbers(prev => [...prev, key]);
       setMockLoadingNumbers(prev => new Set([...prev, key]));
+      // 같은 (연도/학년/시험명/번호)로 지문이 중복 저장돼 있어도 조회가 실패하지
+      // 않도록 .single() 대신 최신 1건만 가져온다.
       const { data } = await supabase.from('mock_exam_passages').select('passage_text')
         .eq('year', parseInt(mockSelectedYear)).eq('grade', mockSelectedGrade)
-        .eq('institution', mockSelectedInstitution).eq('question_number', parseInt(num)).single();
-      const text = (data?.passage_text ?? '').replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
+        .eq('institution', mockSelectedInstitution).eq('question_number', parseInt(num))
+        .order('created_at', { ascending: false }).limit(1);
+      const text = (data?.[0]?.passage_text ?? '').replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
       setMockPassageMap(prev => ({ ...prev, [key]: text }));
       setMockLoadingNumbers(prev => { const next = new Set(prev); next.delete(key); return next; });
       if (text) logPassageEnteredOnce('exam_selection');
