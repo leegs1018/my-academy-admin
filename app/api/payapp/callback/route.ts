@@ -134,7 +134,7 @@ export async function POST(req: NextRequest) {
           academyName: academyData?.academy_name || '원장님',
           chargedAmount: totalCon,
           balanceAfter: newBalance,
-          chargedAt: new Date().toLocaleString('ko-KR'),
+          chargedAt: new Date().toLocaleDateString('ko-KR'),
         });
       }
     } catch (e) {
