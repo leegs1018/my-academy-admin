@@ -133,23 +133,29 @@ export default function CompleteProfilePage() {
 
     const { data: { session: newSession } } = await supabase.auth.getSession();
     const token = newSession?.access_token ?? session.access_token;
-    // 가입 보너스 CON 이력 기록 (비동기, 실패해도 무관)
+    // 가입 보너스 CON 이력 기록 / 추천인 보상 — 페이지 이동 전에 끝까지 기다려,
+    // 네트워크 요청이 라우팅에 끊겨 보너스가 누락되는 일이 없게 한다.
+    const bonusRequests: Promise<unknown>[] = [];
     if (token) {
       const referralExtra = referrerFound ? (points - baseBonus) : 0;
-      fetch('/api/signup-record', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ base_amount: baseBonus, referral_amount: referralExtra }),
-      }).catch(() => {});
+      bonusRequests.push(
+        fetch('/api/signup-record', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          body: JSON.stringify({ base_amount: baseBonus, referral_amount: referralExtra }),
+        }).catch(() => {})
+      );
     }
-    // 추천인 보상 지급 (비동기, 실패해도 무관)
     if (referrerFound && enteredCode && token) {
-      fetch('/api/referral-reward', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ referral_code: enteredCode }),
-      }).catch(() => {});
+      bonusRequests.push(
+        fetch('/api/referral-reward', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          body: JSON.stringify({ referral_code: enteredCode }),
+        }).catch(() => {})
+      );
     }
+    await Promise.all(bonusRequests);
 
     await supabase.auth.updateUser({
       data: { role: 'admin', academy_name: form.academyName },

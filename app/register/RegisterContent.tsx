@@ -155,29 +155,39 @@ export default function RegisterContent() {
           console.error('DB 저장 실패:', dbError);
           alert('가입은 완료되었으나 학원 정보 설정 중 오류가 발생했습니다. 고객센터로 문의해주세요.');
         } else {
-          // 가입 보너스 CON 이력 기록
+          // 가입/프로필완성/추천인 보너스 지급 요청 — signOut()이 세션을 끊고 나면
+          // 뒤따르는 네트워크 요청이 인증에 실패하거나 페이지 이동에 끊길 수 있어,
+          // CON이 실제로 지급되는 요청들은 signOut 전에 반드시 끝까지 기다린다.
+          const bonusRequests: Promise<unknown>[] = [];
           if (token) {
-            fetch('/api/signup-record', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-              body: JSON.stringify({ base_amount: BASE_BONUS, referral_amount: referralExtra }),
-            }).catch(() => {});
-            // 프로필 완성 보너스 기록
-            if (profileComplete) {
-              fetch('/api/profile-complete-bonus', {
+            bonusRequests.push(
+              fetch('/api/signup-record', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-              }).catch(() => {});
+                body: JSON.stringify({ base_amount: BASE_BONUS, referral_amount: referralExtra }),
+              }).catch(() => {})
+            );
+            // 프로필 완성 보너스 기록
+            if (profileComplete) {
+              bonusRequests.push(
+                fetch('/api/profile-complete-bonus', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                }).catch(() => {})
+              );
             }
           }
           // 추천인 보상
           if (referrerFound && enteredCode && token) {
-            fetch('/api/referral-reward', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-              body: JSON.stringify({ referral_code: enteredCode }),
-            }).catch(() => {});
+            bonusRequests.push(
+              fetch('/api/referral-reward', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({ referral_code: enteredCode }),
+              }).catch(() => {})
+            );
           }
+          await Promise.all(bonusRequests);
           await supabase.auth.signOut();
           const bonusParts = [`기본 ${BASE_BONUS}C`];
           if (profileComplete) bonusParts.push(`프로필 완성 ${PROFILE_BONUS}C`);
