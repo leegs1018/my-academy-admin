@@ -5,7 +5,6 @@ import { useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 
 const PACKAGES = [
-  { amount: 500,   price: '5,000원',   bonus: 0 },
   { amount: 1000,  price: '10,000원',  bonus: 0 },
   { amount: 3000,  price: '30,000원',  bonus: 0 },
   { amount: 5000,  price: '50,000원',  bonus: 5 },
@@ -115,7 +114,7 @@ function ConChargeContent() {
 
   const handleCardPayment = useCallback(async () => {
     if (!userId) { setCardError('로그인이 필요합니다.'); return; }
-    if (selectedAmount < 500) { setCardError('충전할 CON을 먼저 선택해주세요. (최소 500C)'); return; }
+    if (selectedAmount < 1000) { setCardError('충전할 CON을 먼저 선택해주세요. (최소 1,000C)'); return; }
 
     setCardLoading(true);
     setCardError('');
@@ -271,8 +270,8 @@ function ConChargeContent() {
             <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
               <input
                 type="number"
-                min="500"
-                placeholder="충전할 CON 입력 (최소 500C)"
+                min="1000"
+                placeholder="충전할 CON 입력 (최소 1,000C)"
                 value={customInput}
                 onFocus={() => { setIsCustom(true); setSelected(null); }}
                 onChange={e => { setCustomInput(e.target.value); setIsCustom(true); setSelected(null); }}
@@ -290,7 +289,7 @@ function ConChargeContent() {
         </div>
         <div className="mt-4 space-y-1">
           <p className="text-xs text-gray-400 dark:text-slate-500 font-bold">1,000 CON = 10,000원 · 부가세 포함</p>
-          <p className="text-xs text-gray-400 dark:text-slate-500 font-bold">최소 충전 금액은 500 CON 이상입니다.</p>
+          <p className="text-xs text-gray-400 dark:text-slate-500 font-bold">최소 충전 금액은 1,000 CON 이상입니다.</p>
           <p className="text-xs text-gray-400 dark:text-slate-500 font-bold">직접 입력 시 5,000C 이상 +5%, 10,000C 이상 +7% 추가 적립됩니다.</p>
         </div>
       </div>
@@ -415,8 +414,9 @@ function ConChargeContent() {
                   </div>
 
                   <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-2xl p-4 space-y-1">
-                    <p className="text-xs font-black text-blue-700 dark:text-blue-400">카드결제 안내</p>
-                    <ul className="text-xs font-bold text-blue-600 dark:text-blue-500 space-y-1">
+                    <p className="text-base font-black text-blue-700 dark:text-blue-400">카드결제 안내</p>
+                    <ul className="text-base font-bold text-blue-600 dark:text-blue-500 space-y-1">
+                      <li>• 현대카드와 하나카드는 지원하지 않습니다.</li>
                       <li>• 결제 후 즉시 CON이 자동으로 지급됩니다.</li>
                       <li>• 결제창이 팝업으로 열립니다. 팝업 허용 후 이용해주세요.</li>
                       <li>• 카드, 가상계좌, 계좌이체 등 다양한 결제 수단 지원.</li>
