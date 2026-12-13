@@ -39,6 +39,7 @@ function ConChargeContent() {
   // 카드결제는 PayApp 특성상 받는사람 휴대폰번호가 필수인데, 계정에 등록된 번호가 없는
   // 원장님이 많아(약 절반) 결제 시점에 바로 입력받아 저장 후 진행하도록 한다.
   const [registeredPhone, setRegisteredPhone] = useState<string | null>(null);
+  const [hasAcademyName, setHasAcademyName] = useState(false);
   const [phoneChecked, setPhoneChecked] = useState(false);
   const [phoneInput, setPhoneInput] = useState('');
 
@@ -85,8 +86,9 @@ function ConChargeContent() {
       const uid = session?.user?.id ?? null;
       setUserId(uid);
       if (!uid) { setPhoneChecked(true); return; }
-      const { data } = await supabase.from('academy_config').select('mobile, academy_phone').eq('user_id', uid).single();
+      const { data } = await supabase.from('academy_config').select('mobile, academy_phone, academy_name').eq('user_id', uid).single();
       setRegisteredPhone(data?.mobile || data?.academy_phone || null);
+      setHasAcademyName(!!data?.academy_name?.trim());
       setPhoneChecked(true);
     });
   }, []);
@@ -134,6 +136,19 @@ function ConChargeContent() {
         return;
       }
       setRegisteredPhone(digits);
+      // 이번 번호 입력으로 "학원명 + 연락처" 프로필이 처음 완성됐다면, 계정 설정
+      // 페이지를 거치지 않아도 프로필 완성 보너스를 지급한다 — 그동안 충전 화면에서
+      // 번호만 입력하고 끝나 보너스가 누락되던 경로였다.
+      if (hasAcademyName) {
+        try {
+          const { data: { session } } = await supabase.auth.getSession();
+          const token = session?.access_token;
+          if (token) await fetch('/api/profile-complete-bonus', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          });
+        } catch { /* 보너스 지급 실패는 결제 자체를 막지 않음 */ }
+      }
     }
 
     try {
@@ -199,7 +214,7 @@ function ConChargeContent() {
       setCardError(msg);
       setCardLoading(false);
     }
-  }, [userId, selectedAmount, registeredPhone, phoneInput]);
+  }, [userId, selectedAmount, registeredPhone, phoneInput, hasAcademyName]);
 
   const packageSummary = (selected || (isCustom && parseInt(customInput) > 0)) && selectedAmount > 0;
 
