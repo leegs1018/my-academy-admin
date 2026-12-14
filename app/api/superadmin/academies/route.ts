@@ -12,12 +12,13 @@ export async function GET(request: NextRequest) {
   const superAdminEmail = process.env.SUPER_ADMIN_EMAIL!;
   // con_transactions가 1000행을 넘으면 Supabase가 기본적으로 자르므로, 전체를
   // 페이지네이션으로 받아 학원별 누적 충전금액(원)을 정확히 합산한다.
-  const chargeRows: { academy_id: string; amount_krw: number | null }[] = [];
+  // 카드결제 환불(payapp_refund 등)은 amount_krw가 채워진 deduct 건으로 기록되므로
+  // charge만 더하면 환불분이 반영되지 않아, type에 상관없이 받아 charge는 +, deduct는 -로 합산한다.
+  const chargeRows: { academy_id: string; amount_krw: number | null; type: string }[] = [];
   for (let from = 0; ; from += 1000) {
     const { data } = await db
       .from('con_transactions')
-      .select('academy_id, amount_krw')
-      .eq('type', 'charge')
+      .select('academy_id, amount_krw, type')
       .not('amount_krw', 'is', null)
       .range(from, from + 999);
     chargeRows.push(...(data ?? []));
@@ -50,7 +51,8 @@ export async function GET(request: NextRequest) {
 
   const totalChargedKrw: Record<string, number> = {};
   chargeRows.forEach((r) => {
-    totalChargedKrw[r.academy_id] = (totalChargedKrw[r.academy_id] || 0) + (r.amount_krw || 0);
+    const sign = r.type === 'charge' ? 1 : -1;
+    totalChargedKrw[r.academy_id] = (totalChargedKrw[r.academy_id] || 0) + sign * (r.amount_krw || 0);
   });
 
   const SNS = ['google', 'kakao', 'naver'];
