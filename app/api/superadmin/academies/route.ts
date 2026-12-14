@@ -10,6 +10,20 @@ export async function GET(request: NextRequest) {
 
   // 슈퍼어드민 user_id 조회 (목록에서 제외)
   const superAdminEmail = process.env.SUPER_ADMIN_EMAIL!;
+  // con_transactions가 1000행을 넘으면 Supabase가 기본적으로 자르므로, 전체를
+  // 페이지네이션으로 받아 학원별 누적 충전금액(원)을 정확히 합산한다.
+  const chargeRows: { academy_id: string; amount_krw: number | null }[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data } = await db
+      .from('con_transactions')
+      .select('academy_id, amount_krw')
+      .eq('type', 'charge')
+      .not('amount_krw', 'is', null)
+      .range(from, from + 999);
+    chargeRows.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+
   const [usersRes, studentsRes, smsRes] = await Promise.all([
     db.auth.admin.listUsers({ perPage: 1000 }),
     db.from('students').select('academy_id'),
@@ -32,6 +46,11 @@ export async function GET(request: NextRequest) {
   const smsCount: Record<string, number> = {};
   (smsRes.data || []).forEach((r: any) => {
     smsCount[r.academy_id] = (smsCount[r.academy_id] || 0) + (r.total_count || 0);
+  });
+
+  const totalChargedKrw: Record<string, number> = {};
+  chargeRows.forEach((r) => {
+    totalChargedKrw[r.academy_id] = (totalChargedKrw[r.academy_id] || 0) + (r.amount_krw || 0);
   });
 
   const SNS = ['google', 'kakao', 'naver'];
@@ -70,6 +89,7 @@ export async function GET(request: NextRequest) {
         provider,
         student_count: studentCount[u.id] || 0,
         sms_count: smsCount[u.id] || 0,
+        total_charged_krw: totalChargedKrw[u.id] || 0,
         profile_completed: !!configMap[u.id],
       };
     });
