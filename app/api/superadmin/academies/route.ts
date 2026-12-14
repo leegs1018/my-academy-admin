@@ -50,9 +50,11 @@ export async function GET(request: NextRequest) {
   });
 
   const totalChargedKrw: Record<string, number> = {};
+  const totalChargeCount: Record<string, number> = {};
   chargeRows.forEach((r) => {
     const sign = r.type === 'charge' ? 1 : -1;
     totalChargedKrw[r.academy_id] = (totalChargedKrw[r.academy_id] || 0) + sign * (r.amount_krw || 0);
+    totalChargeCount[r.academy_id] = (totalChargeCount[r.academy_id] || 0) + sign;
   });
 
   const SNS = ['google', 'kakao', 'naver'];
@@ -91,6 +93,7 @@ export async function GET(request: NextRequest) {
         provider,
         student_count: studentCount[u.id] || 0,
         sms_count: smsCount[u.id] || 0,
+        total_charge_count: totalChargeCount[u.id] || 0,
         total_charged_krw: totalChargedKrw[u.id] || 0,
         profile_completed: !!configMap[u.id],
       };

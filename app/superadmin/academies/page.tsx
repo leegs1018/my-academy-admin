@@ -16,6 +16,7 @@ interface Academy {
   last_active_at: string | null;
   student_count: number;
   sms_count: number;
+  total_charge_count: number;
   total_charged_krw: number;
   sms_enabled: boolean;
   sms_marketing_agreed: boolean;
@@ -250,6 +251,7 @@ export default function AcademiesPage() {
                 <th className="py-2 px-2 text-center font-black text-slate-500 whitespace-nowrap">전화</th>
                 <th className="py-2 px-2 text-center font-black text-slate-500 whitespace-nowrap">키/추천</th>
                 <th className="py-2 px-2 text-center font-black text-slate-500 whitespace-nowrap">CON잔액</th>
+                <th className="py-2 px-2 text-center font-black text-slate-500 whitespace-nowrap">충전 누적 횟수</th>
                 <th className="py-2 px-2 text-center font-black text-slate-500 whitespace-nowrap">누적 충전금액</th>
                 <th className="py-2 px-2 text-center font-black text-slate-500 whitespace-nowrap">학생</th>
                 <th className="py-2 px-2 text-center font-black text-slate-500 whitespace-nowrap">SMS</th>
@@ -312,6 +314,8 @@ export default function AcademiesPage() {
                       <span className="font-black text-yellow-400">{(a.points || 0).toLocaleString()}</span>
                       <span className="text-slate-600 ml-0.5">C</span>
                     </td>
+                    {/* 충전 누적 횟수 */}
+                    <td className="py-2 px-2 text-center font-black text-slate-300 whitespace-nowrap">{a.total_charge_count || 0}</td>
                     {/* 누적 충전금액 */}
                     <td className="py-2 px-2 text-center whitespace-nowrap">
                       <span className="font-black text-slate-300">{(a.total_charged_krw || 0).toLocaleString()}</span>
@@ -379,7 +383,7 @@ export default function AcademiesPage() {
                 );
               })}
               {filtered.length === 0 && (
-                <tr><td colSpan={12} className="py-16 text-center text-slate-600 font-bold">검색 결과 없음</td></tr>
+                <tr><td colSpan={13} className="py-16 text-center text-slate-600 font-bold">검색 결과 없음</td></tr>
               )}
             </tbody>
           </table>
