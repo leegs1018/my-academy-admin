@@ -52,6 +52,7 @@ export default function RevenuePage() {
   const [summary, setSummary] = useState<Summary>({ revenue: 0, expense: 0, refund: 0, net: 0 });
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // 검색창 입력만으로는 조회가 실행되지 않도록, 최신 검색어는 ref로 들고 있다가
   // 날짜 변경(자동) 또는 검색 버튼/Enter(수동) 때만 fetchData에서 꺼내 쓴다.
@@ -87,6 +88,26 @@ export default function RevenuePage() {
 
   // 날짜 범위가 바뀔 때만 자동 조회한다 — 검색어는 "검색" 버튼/Enter로만 조회되게 한다.
   useEffect(() => { fetchData(1); }, [fetchData]);
+
+  const handleDelete = useCallback(async (row: RevenueRow) => {
+    const isFixed = row.id.startsWith('fixed-');
+    const confirmMsg = isFixed
+      ? `"${row.title}" 고정비/단건 항목을 삭제할까요? 반복 항목이면 모든 발생 건이 함께 삭제됩니다.`
+      : `"${row.title}" · ${row.content} 건을 매출 집계에서 제외할까요? (CON 이력/잔액에는 영향 없음)`;
+    if (!window.confirm(confirmMsg)) return;
+
+    setDeletingId(row.id);
+    try {
+      const res = await fetch(`/api/superadmin/revenue?id=${encodeURIComponent(row.id)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || '삭제 실패');
+      fetchData(page);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : '삭제 중 오류가 발생했습니다.');
+    } finally {
+      setDeletingId(null);
+    }
+  }, [fetchData, page]);
 
   const pageSize = 20;
   const totalPages = Math.ceil(total / pageSize);
@@ -227,6 +248,7 @@ export default function RevenuePage() {
                 <th className="py-3 px-4 text-left text-xs font-black text-slate-500 whitespace-nowrap">제목</th>
                 <th className="py-3 px-4 text-left text-xs font-black text-slate-500 whitespace-nowrap">내용</th>
                 <th className="py-3 px-4 text-right text-xs font-black text-slate-500 whitespace-nowrap">금액</th>
+                <th className="py-3 px-4 text-center text-xs font-black text-slate-500 whitespace-nowrap"></th>
               </tr>
             </thead>
             <tbody>
@@ -250,11 +272,21 @@ export default function RevenuePage() {
                       {r.kind === 'revenue' ? '+' : '-'}{r.amount_krw.toLocaleString()}원
                     </span>
                   </td>
+                  <td className="py-3 px-4 text-center whitespace-nowrap">
+                    <button
+                      onClick={() => handleDelete(r)}
+                      disabled={deletingId === r.id}
+                      title="매출 집계에서 제외"
+                      className="px-2 py-1 text-[10px] font-black bg-slate-800 hover:bg-red-900/60 text-slate-500 hover:text-red-400 rounded-lg border border-slate-700 hover:border-red-800 transition-all disabled:opacity-40"
+                    >
+                      {deletingId === r.id ? '...' : '삭제'}
+                    </button>
+                  </td>
                 </tr>
               ))}
               {!loading && rows.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="py-16 text-center text-slate-600 font-bold">
+                  <td colSpan={6} className="py-16 text-center text-slate-600 font-bold">
                     해당 기간에 기록이 없습니다
                   </td>
                 </tr>

@@ -51,6 +51,7 @@ export async function GET(request: NextRequest) {
       .from('con_transactions')
       .select('id, academy_id, type, feature_key, amount, amount_krw, created_at')
       .not('amount_krw', 'is', null)
+      .eq('excluded_from_revenue', false)
       .or('and(type.eq.charge,is_free.eq.false),and(type.eq.deduct,feature_key.eq.payapp_refund)');
     if (startDate) conQuery = conQuery.gte('created_at', toKstStartUTC(startDate));
     if (endDate) conQuery = conQuery.lt('created_at', toKstEndUTC(endDate));
@@ -153,4 +154,34 @@ export async function GET(request: NextRequest) {
     const msg = e instanceof Error ? e.message : String(e);
     return NextResponse.json({ error: msg }, { status: 500 });
   }
+}
+
+// 매출 분석 목록에서 행 하나를 뺀다 — CON 거래(con-*)는 집계에서만 제외 처리하고
+// (CON 잔액/이력에는 영향 없음), 고정비/단건(fixed-*)은 해당 항목 자체를 삭제한다.
+export async function DELETE(request: NextRequest) {
+  const authError = await requireSuperAdmin(request);
+  if (authError) return authError;
+
+  const { searchParams } = new URL(request.url);
+  const id = searchParams.get('id');
+  if (!id) return NextResponse.json({ error: 'id가 필요합니다.' }, { status: 400 });
+
+  const db = createAdminClient();
+
+  if (id.startsWith('con-')) {
+    const txId = id.slice('con-'.length);
+    const { error } = await db.from('con_transactions').update({ excluded_from_revenue: true }).eq('id', txId);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ success: true });
+  }
+
+  if (id.startsWith('fixed-')) {
+    // id 형식: fixed-{fixed_costs.id(uuid, 36자)}-{YYYY-MM-DD}
+    const fcId = id.slice('fixed-'.length, 'fixed-'.length + 36);
+    const { error } = await db.from('fixed_costs').delete().eq('id', fcId);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ success: true });
+  }
+
+  return NextResponse.json({ error: '알 수 없는 id 형식입니다.' }, { status: 400 });
 }
