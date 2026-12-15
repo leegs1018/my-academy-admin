@@ -37,6 +37,14 @@ const WB_TYPE_LABELS: Record<string, string> = {
 };
 const getWbLabel = (k: string) => WB_TYPE_LABELS[k.replace(/^wb_(direct|mock)_/, '')] ?? k;
 
+const GRAMMAR_TYPE_LABELS: Record<string, string> = {
+  fill_blank_choice: '빈칸 선택(객관식)', wrong_usage_choice: '틀린 어법 찾기(객관식)', correct_usage_choice: '맞는 어법 찾기(객관식)',
+  count_correct_choice: '개수 세기(객관식)', underline_usage_choice: '밑줄 어법(객관식)', wrong_part_choice: '틀린 부분 찾기(객관식)',
+  error_correction_short: '오류 고치기(주관식)', form_change_short: '어형 변화(주관식)',
+  sentence_transform_essay: '문장 전환(서술형)', conditional_writing_essay: '조건 영작(서술형)',
+};
+const getGrammarTypeLabel = (k: string) => GRAMMAR_TYPE_LABELS[k.replace(/^grammar_type_/, '')] ?? k;
+
 const KEY_DISPLAY_NAMES: Record<string, string> = {
   signup_bonus: '가입 보너스',
   profile_completion_bonus: '프로필 완성 보너스',
@@ -45,6 +53,7 @@ const KEY_DISPLAY_NAMES: Record<string, string> = {
 };
 const getKeyLabel = (k: string) => {
   if (k.startsWith('wb_')) return getWbLabel(k);
+  if (k.startsWith('grammar_type_')) return getGrammarTypeLabel(k);
   return KEY_DISPLAY_NAMES[k] ?? k;
 };
 
@@ -73,6 +82,14 @@ const AI_DIRECT_KEYS = [
   'ai_type_flow','ai_type_sentence_order','ai_type_sentence_insertion',
 ];
 const AI_MOCK_KEYS = AI_DIRECT_KEYS.map(k => k.replace('ai_type_', 'mock_ai_type_'));
+
+// 문법 문제 생성(grammar_generation_jobs) — grammar_question_types.code 10종과 1:1.
+const GRAMMAR_TYPE_KEYS = [
+  'grammar_type_fill_blank_choice', 'grammar_type_wrong_usage_choice', 'grammar_type_correct_usage_choice',
+  'grammar_type_count_correct_choice', 'grammar_type_underline_usage_choice', 'grammar_type_wrong_part_choice',
+  'grammar_type_error_correction_short', 'grammar_type_form_change_short',
+  'grammar_type_sentence_transform_essay', 'grammar_type_conditional_writing_essay',
+];
 
 // admin(원장님) 화면의 유형 이름(QUESTION_TYPE_OPTIONS의 label에서 "유형" 뗀 형태)과 맞춘다.
 const AI_QUESTION_TYPE_LABELS: Record<string, string> = {
@@ -194,6 +211,18 @@ const FEATURE_TOKENS: Record<string, FeatureTokens> = {
   mock_ai_type_content_match:      T(1600, 1500, 'gpt-6.2-sol'),
   mock_ai_type_content_mismatch:   T(1600, 1500, 'gpt-6.2-sol'),
   mock_ai_type_passage_transform:  T(1600, 1500, 'gpt-6.2-sol'),
+
+  // 문법 문제 생성 — 객관식은 선지 5개 구성이 들어가 출력이 더 길고, 서술형은 모범답안 여러 개를 요구해 상대적으로 길다.
+  grammar_type_fill_blank_choice:        T(1200, 900,  'gpt-6.2-sol'),
+  grammar_type_wrong_usage_choice:       T(1200, 1000, 'gpt-6.2-sol'),
+  grammar_type_correct_usage_choice:     T(1200, 900,  'gpt-6.2-sol'),
+  grammar_type_count_correct_choice:     T(1300, 1100, 'gpt-6.2-sol'),
+  grammar_type_underline_usage_choice:   T(1300, 1000, 'gpt-6.2-sol'),
+  grammar_type_wrong_part_choice:        T(1200, 900,  'gpt-6.2-sol'),
+  grammar_type_error_correction_short:   T(1100, 700,  'gpt-6.2-sol'),
+  grammar_type_form_change_short:        T(1100, 700,  'gpt-6.2-sol'),
+  grammar_type_sentence_transform_essay: T(1200, 900,  'gpt-6.2-sol'),
+  grammar_type_conditional_writing_essay:T(1200, 900,  'gpt-6.2-sol'),
 };
 
 // ─── 섹션 설정 ────────────────────────────────────────────────────────────────
@@ -236,6 +265,11 @@ const SECTIONS: SectionConfig[] = [
     key: 'exam_mock', label: '실전 변형 문제 (모의고사)', color: 'text-indigo-400',
     model: 'gpt-6.2-sol × Medium (실측 테스트 중, 전 유형 공통) / 2단계: 어법·어휘낱말쓰임·어휘(a)(b)빈칸·빈칸추론·요약문·어구의미·순서배열 / 1단계: 주제제목·흐름·문장삽입·내용일치·내용불일치·지문변형',
     keys: AI_MOCK_KEYS,
+  },
+  {
+    key: 'grammar', label: '문법 문제 생성', color: 'text-amber-400',
+    model: 'gpt-6.2-sol × Medium',
+    keys: GRAMMAR_TYPE_KEYS,
   },
 ];
 

@@ -19,6 +19,7 @@ const menuItems: MenuItem[] = [
       { href: '/admin/pdf-editor',    label: '지문분석',      icon: '📝' },
       { href: '/admin/vocab-choice',  label: '워크북',          icon: '📒' },
       { href: '/admin/ai-questions',  label: '실전 변형 문제', icon: '🎯' },
+      { href: '/admin/grammar-questions', label: '문법 문제 생성', icon: '🔤' },
     ],
   },
   {
@@ -175,7 +176,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
   }, [refreshPoints]);
 
   useEffect(() => {
-    const aiPaths = ['/admin/pdf-editor', '/admin/ai-questions', '/admin/vocab-choice'];
+    const aiPaths = ['/admin/pdf-editor', '/admin/ai-questions', '/admin/vocab-choice', '/admin/grammar-questions'];
     if (aiPaths.some(p => pathname.startsWith(p))) setExpandedGroup('AI 문제 생성');
   }, [pathname]);
 
@@ -211,6 +212,8 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
   const isLandingPage = pathname === '/';
   const isLoginPage = pathname === '/login';
   const isRegisterPage = pathname === '/register';
+  // 문법 문제 생성 메뉴는 VIP 등급(sms_enabled 재사용)과 슈퍼어드민 계정에게만 노출한다.
+  const isGrammarAllowed = smsEnabled || userEmail === process.env.NEXT_PUBLIC_SUPER_ADMIN_EMAIL;
   const isKioskPage = pathname === '/kiosk';
   const isSuperAdminPage = pathname.startsWith('/superadmin');
   const isPublicPage = pathname === '/guide' || pathname === '/support' || pathname === '/privacy' || pathname === '/terms'
@@ -251,7 +254,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
             {menuItems
               .filter(item => item.label !== '문자 발송' || smsEnabled)
               .map(item => item.children
-                ? { ...item, children: item.children.filter(c => c.label !== '청구·수납 관리') }
+                ? { ...item, children: item.children.filter(c => c.label !== '청구·수납 관리' && (c.label !== '문법 문제 생성' || isGrammarAllowed)) }
                 : item)
               .map((item) => {
               if (item.children) {
