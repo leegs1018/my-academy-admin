@@ -417,7 +417,33 @@ export default function GrammarQuestionsPage() {
   const [selectedTypes, setSelectedTypes] = useState<Set<string>>(new Set());
   const [expandedExampleTypes, setExpandedExampleTypes] = useState<Set<string>>(new Set());
   const [questionCount, setQuestionCount] = useState<number | ''>(20);
-  const [showAllocationInfo, setShowAllocationInfo] = useState(false);
+  const [expandedSummaryMajors, setExpandedSummaryMajors] = useState<Set<number>>(new Set());
+  const [showIncludedConcepts, setShowIncludedConcepts] = useState(false);
+  const [showExcludedConcepts, setShowExcludedConcepts] = useState(false);
+
+  // 배분(diagonal 순서)에 쓰이는 개념 순서 — selectedLeafIds가 바뀌면 추가/삭제만 반영하고
+  // 기존 순서는 유지한다. "개념 재배분" 버튼이 이 순서를 섞어 미출제 개념을 바꿔볼 수 있게 한다.
+  // 미리보기와 실제 생성이 반드시 같은 배분 결과를 내도록, 이 순서 그대로를 생성 요청에 보낸다.
+  const [conceptOrder, setConceptOrder] = useState<number[]>([]);
+  useEffect(() => {
+    setConceptOrder(prev => {
+      const stillSelected = prev.filter(id => selectedLeafIds.has(id));
+      const newOnes = [...selectedLeafIds].filter(id => !prev.includes(id));
+      if (newOnes.length === 0 && stillSelected.length === prev.length) return prev;
+      return [...stillSelected, ...newOnes];
+    });
+  }, [selectedLeafIds]);
+
+  const handleReshuffle = useCallback(() => {
+    setConceptOrder(prev => {
+      const arr = [...prev];
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      return arr;
+    });
+  }, []);
 
   const [pricing, setPricing] = useState<Record<string, number>>({});
   const [conBalance, setConBalance] = useState<number | null>(null);
@@ -571,33 +597,39 @@ export default function GrammarQuestionsPage() {
   // ─── 배분 미리보기 / 비용 추정 ─────────────────────────────────────────
 
   const allocationPreview: { result: AllocationResult | null; error: string | null } = useMemo(() => {
-    if (selectedLeafIds.size === 0 || selectedTypes.size === 0 || !questionCount || questionCount < 1) {
+    if (conceptOrder.length === 0 || selectedTypes.size === 0 || !questionCount || questionCount < 1) {
       return { result: null, error: null };
     }
     try {
-      const result = allocateGrammarQuestions([...selectedLeafIds], [...selectedTypes], Number(questionCount), isSupportedFn);
+      const result = allocateGrammarQuestions(conceptOrder, [...selectedTypes], Number(questionCount), isSupportedFn);
       return { result, error: null };
     } catch (e) {
       if (e instanceof NoSupportedCombinationError) return { result: null, error: '선택한 조합으로는 생성할 수 있는 문제가 없습니다. 다른 문제 유형을 선택해주세요.' };
       if (e instanceof InvalidQuestionCountError) return { result: null, error: '문항 수를 올바르게 입력해주세요.' };
       return { result: null, error: '배분 계산 중 오류가 발생했습니다.' };
     }
-  }, [selectedLeafIds, selectedTypes, questionCount, isSupportedFn]);
+  }, [conceptOrder, selectedTypes, questionCount, isSupportedFn]);
 
   const estimatedCost = useMemo(() => {
     if (!allocationPreview.result) return 0;
     return allocationPreview.result.plan.reduce((sum, item) => sum + (pricing[item.questionType] ?? 0) * item.count, 0);
   }, [allocationPreview, pricing]);
 
-  // STEP 5 "출제 설정 확인" — 선택한 대분류별로 선택된 소분류 이름을 묶어서 보여준다.
+  // STEP 5 "출제 설정 확인" — 대분류 → 중분류 → 소분류 순으로 펼쳐볼 수 있게 묶는다.
   const conceptSummary = useMemo(() => {
     if (!bootstrap) return [];
     return bootstrap.categories
-      .map(major => ({
-        name: major.name,
-        leafNames: flattenLeaves(major.children).filter(l => selectedLeafIds.has(l.id)).map(l => l.name),
-      }))
-      .filter(m => m.leafNames.length > 0);
+      .map(major => {
+        const mediums = major.children
+          .map(medium => ({
+            name: medium.name,
+            leafNames: medium.children.filter(l => selectedLeafIds.has(l.id)).map(l => l.name),
+          }))
+          .filter(m => m.leafNames.length > 0);
+        const count = mediums.reduce((sum, m) => sum + m.leafNames.length, 0);
+        return { id: major.id, name: major.name, count, mediums };
+      })
+      .filter(m => m.count > 0);
   }, [bootstrap, selectedLeafIds]);
 
   // STEP 5 "예상 문항 배분" — 개념×유형 배분 계획을 유형별로 합산한다.
@@ -611,6 +643,57 @@ export default function GrammarQuestionsPage() {
       .map(([code, count]) => ({ code, count, label: TYPE_INFO[code]?.label ?? code }))
       .sort((a, b) => b.count - a.count);
   }, [allocationPreview]);
+
+  // STEP 5 "문법 개념별 출제 범위" — 실제 배분 계획(plan)의 concept_id 기준으로 계산한다.
+  // (질문 수 입력값이 아니라, 유형 호환성 필터링까지 끝난 뒤 실제로 배분된 개념 집합을 센다.)
+  const conceptCoverage = useMemo(() => {
+    const selected = selectedLeafIds.size;
+    if (!allocationPreview.result || selected === 0) return null;
+    const includedIds = new Set(allocationPreview.result.plan.map(p => p.categoryId));
+    const excludedIds = new Set([...selectedLeafIds].filter(id => !includedIds.has(id)));
+    const unsupportedCount = [...excludedIds].filter(id => {
+      const supported = leafById.get(id)?.supportedTypes ?? [];
+      return !supported.some(t => selectedTypes.has(t));
+    }).length;
+    const included = includedIds.size;
+    const excluded = excludedIds.size;
+    const percent = selected > 0 ? Math.round((included / selected) * 1000) / 10 : 0;
+    let message: string;
+    if (excluded === 0) {
+      message = '선택한 모든 문법 개념이 출제됩니다.';
+    } else if (unsupportedCount > 0) {
+      message = `일부 문법 개념을 출제할 수 없습니다. 선택한 문제 유형과 호환되는 유형이 없는 개념 ${unsupportedCount}개가 제외됩니다.`;
+    } else {
+      message = `문항 수가 선택한 문법 개념 수보다 적어 ${excluded}개 개념이 이번 출제에서 제외됩니다.`;
+    }
+    return { selected, included, excluded, percent, includedIds, excludedIds, message };
+  }, [allocationPreview, selectedLeafIds, selectedTypes, leafById]);
+
+  // 개념 id 집합을 대분류 → 중분류 묶음으로 그룹화 (출제 예정/미출제 개념 상세 표시에 재사용).
+  const groupLeavesByMajor = useCallback((ids: Set<number>) => {
+    if (!bootstrap) return [];
+    return bootstrap.categories
+      .map(major => {
+        const mediums = major.children
+          .map(medium => ({
+            name: medium.name,
+            leafNames: medium.children.filter(l => ids.has(l.id)).map(l => l.name),
+          }))
+          .filter(m => m.leafNames.length > 0);
+        const count = mediums.reduce((sum, m) => sum + m.leafNames.length, 0);
+        return { id: major.id, name: major.name, count, mediums };
+      })
+      .filter(m => m.count > 0);
+  }, [bootstrap]);
+
+  const includedConceptSummary = useMemo(
+    () => conceptCoverage ? groupLeavesByMajor(conceptCoverage.includedIds) : [],
+    [conceptCoverage, groupLeavesByMajor]
+  );
+  const excludedConceptSummary = useMemo(
+    () => conceptCoverage ? groupLeavesByMajor(conceptCoverage.excludedIds) : [],
+    [conceptCoverage, groupLeavesByMajor]
+  );
 
   const canProceed = (s: number): boolean => {
     if (s === 1) return selectedLeafIds.size > 0;
@@ -649,7 +732,7 @@ export default function GrammarQuestionsPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
         body: JSON.stringify({
-          requestId, categoryIds: [...selectedLeafIds], grade, difficulty,
+          requestId, categoryIds: conceptOrder, grade, difficulty,
           questionTypes: [...selectedTypes], questionCount: Number(questionCount),
         }),
       });
@@ -677,7 +760,7 @@ export default function GrammarQuestionsPage() {
       setGenerating(false);
       if (pollTimerRef.current) { clearInterval(pollTimerRef.current); pollTimerRef.current = null; }
     }
-  }, [allocationPreview, questionCount, selectedLeafIds, grade, difficulty, selectedTypes, conBalance, fetchConBalance]);
+  }, [allocationPreview, questionCount, conceptOrder, grade, difficulty, selectedTypes, conBalance, fetchConBalance]);
 
   const handleDownloadPdf = useCallback(async (kind: 'question' | 'answer') => {
     if (resultQuestions.length === 0) return;
@@ -1136,6 +1219,7 @@ export default function GrammarQuestionsPage() {
               <div>
                 <p className="text-sm font-black text-slate-700">문제 유형</p>
                 <p className="text-xs text-slate-400">출제할 문제 유형을 선택하세요. 복수 선택이 가능합니다.</p>
+                <p className="text-xs text-slate-400">◎ 표시된 CON은 문항 1개당 차감되는 금액입니다.</p>
               </div>
               {(['choice', 'short', 'essay'] as const).map(group => {
                 const typesInGroup = bootstrap.questionTypes.filter(t => t.category === group);
@@ -1161,19 +1245,25 @@ export default function GrammarQuestionsPage() {
                         const info = TYPE_INFO[t.code];
                         const selected = selectedTypes.has(t.code);
                         const exampleOpen = expandedExampleTypes.has(t.code);
+                        const price = pricing[t.code];
                         return (
                           <div key={t.code} className={`rounded-2xl border transition-colors ${selected ? 'bg-indigo-50 border-indigo-500 ring-1 ring-indigo-500' : none ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}`}>
                             <button type="button" disabled={none} onClick={() => toggleType(t.code)}
                               className={`w-full p-3 text-left ${none ? 'cursor-not-allowed' : 'hover:bg-black/[0.02]'}`}>
-                              <div className="flex items-start gap-2">
-                                <span className={`mt-0.5 flex-shrink-0 w-4 h-4 rounded border flex items-center justify-center text-[10px] font-black ${selected ? 'bg-indigo-600 border-indigo-600 text-white' : none ? 'border-slate-200' : 'border-slate-300'}`}>
-                                  {selected && '✓'}
-                                </span>
-                                <span>
-                                  <span className="block text-sm font-black">{info?.label ?? t.name}</span>
-                                  <span className="block text-xs text-slate-400 mt-0.5">{info?.description}</span>
-                                  {none && <span className="block text-xs font-bold text-slate-300 mt-1">미지원</span>}
-                                  {partial && <span className="block text-xs font-bold text-amber-500 mt-1">일부 지원 {supported}/{total}</span>}
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-start gap-2 min-w-0">
+                                  <span className={`mt-0.5 flex-shrink-0 w-4 h-4 rounded border flex items-center justify-center text-[10px] font-black ${selected ? 'bg-indigo-600 border-indigo-600 text-white' : none ? 'border-slate-200' : 'border-slate-300'}`}>
+                                    {selected && '✓'}
+                                  </span>
+                                  <span className="min-w-0">
+                                    <span className="block text-sm font-black">{info?.label ?? t.name}</span>
+                                    <span className="block text-xs text-slate-400 mt-0.5">{info?.description}</span>
+                                    {none && <span className="block text-xs font-bold text-slate-300 mt-1">미지원</span>}
+                                    {partial && <span className="block text-xs font-bold text-amber-500 mt-1">일부 지원 {supported}/{total}</span>}
+                                  </span>
+                                </div>
+                                <span className={`flex-shrink-0 text-xs font-black mt-0.5 ${none ? 'text-slate-300' : 'text-indigo-500'}`}>
+                                  {typeof price === 'number' ? `${price} C` : '미설정'}
                                 </span>
                               </div>
                             </button>
@@ -1232,38 +1322,72 @@ export default function GrammarQuestionsPage() {
                     className="w-9 h-9 flex-shrink-0 rounded-full bg-slate-100 text-slate-500 font-black hover:bg-slate-200">+</button>
                   <span className="text-sm font-bold text-slate-400">문항</span>
                 </div>
-                <p className="text-[11px] text-slate-400 mt-1.5">최대 {MAX_QUESTION_COUNT}문항까지 생성할 수 있어요. (처리 시간 테스트 후 점차 확대 예정)</p>
+                <p className="text-[11px] text-slate-400 mt-1.5">한 번에 최대 {MAX_QUESTION_COUNT}문항까지 생성할 수 있습니다.</p>
               </div>
 
               {/* 출제 설정 확인 */}
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4">
                 <p className="text-sm font-black text-slate-700 mb-2">출제 설정 확인</p>
                 <div className="divide-y divide-slate-200">
-                  <div className="py-2.5 flex items-start justify-between gap-4">
-                    <span className="text-xs font-bold text-slate-400 flex-shrink-0 pt-0.5">문법 개념</span>
-                    <div className="text-right">
-                      {conceptSummary.map((m, i) => (
-                        <div key={i} className={i > 0 ? 'mt-1.5' : ''}>
-                          <p className="text-sm font-black text-slate-800">{m.name}</p>
-                          <p className="text-xs text-slate-400">{m.leafNames.join(', ')}</p>
-                        </div>
-                      ))}
+                  <div className="py-2.5">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-bold text-slate-400">문법 개념</span>
+                      <button onClick={() => setStep(1)} className="text-xs font-bold text-indigo-500 hover:text-indigo-600">✏️ 수정</button>
+                    </div>
+                    <div className="space-y-1.5">
+                      {conceptSummary.map(m => {
+                        const open = expandedSummaryMajors.has(m.id);
+                        return (
+                          <div key={m.id} className="bg-white border border-slate-200 rounded-xl px-3 py-2">
+                            <button onClick={() => setExpandedSummaryMajors(prev => {
+                              const next = new Set(prev);
+                              if (next.has(m.id)) next.delete(m.id); else next.add(m.id);
+                              return next;
+                            })} className="w-full flex items-center justify-between">
+                              <span className="text-sm font-black text-slate-800">{m.name}</span>
+                              <span className="flex items-center gap-2">
+                                <span className="text-[11px] font-bold text-indigo-500">{m.count}개 선택</span>
+                                <span className="text-[11px] font-bold text-slate-400">상세 보기 {open ? '▲' : '▼'}</span>
+                              </span>
+                            </button>
+                            {open && (
+                              <div className="mt-2 pt-2 border-t border-slate-100 space-y-1.5">
+                                {m.mediums.map((medium, j) => (
+                                  <div key={j}>
+                                    <p className="text-xs font-bold text-slate-500">{medium.name}</p>
+                                    <p className="text-xs text-slate-400">{medium.leafNames.join(', ')}</p>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                   <div className="py-2.5 flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-400">학습 수준</span>
-                    <span className="text-sm font-black text-slate-800">{GRADE_FULL_NAME[grade] ?? bootstrap.gradeProfiles.find(g => g.code === grade)?.name}</span>
+                    <span className="flex items-center gap-2">
+                      <span className="text-sm font-black text-slate-800">{GRADE_FULL_NAME[grade] ?? bootstrap.gradeProfiles.find(g => g.code === grade)?.name}</span>
+                      <button onClick={() => setStep(2)} className="text-xs font-bold text-indigo-500 hover:text-indigo-600">✏️ 수정</button>
+                    </span>
                   </div>
                   <div className="py-2.5 flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-400">난이도</span>
-                    <span className="text-sm font-black text-slate-800">
-                      {bootstrap.difficultyProfiles.find(d => d.code === difficulty)?.name}
-                      {DIFFICULTY_INFO[difficulty]?.subtitle ? ` · ${DIFFICULTY_INFO[difficulty].subtitle}` : ''}
+                    <span className="flex items-center gap-2">
+                      <span className="text-sm font-black text-slate-800">
+                        {bootstrap.difficultyProfiles.find(d => d.code === difficulty)?.name}
+                        {DIFFICULTY_INFO[difficulty]?.subtitle ? ` · ${DIFFICULTY_INFO[difficulty].subtitle}` : ''}
+                      </span>
+                      <button onClick={() => setStep(3)} className="text-xs font-bold text-indigo-500 hover:text-indigo-600">✏️ 수정</button>
                     </span>
                   </div>
                   <div className="py-2.5 flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-400">문제 유형</span>
-                    <span className="text-sm font-black text-slate-800">{selectedTypes.size}종</span>
+                    <span className="flex items-center gap-2">
+                      <span className="text-sm font-black text-slate-800">{selectedTypes.size}종</span>
+                      <button onClick={() => setStep(4)} className="text-xs font-bold text-indigo-500 hover:text-indigo-600">✏️ 수정</button>
+                    </span>
                   </div>
                   <div className="py-2.5 flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-400">총 문항 수</span>
@@ -1279,12 +1403,91 @@ export default function GrammarQuestionsPage() {
               {/* 예상 문항 배분 */}
               {allocationPreview.result && typeBreakdown.length > 0 && (
                 <div className="bg-white border border-slate-200 rounded-2xl p-4">
-                  <div className="flex items-center justify-between mb-2.5">
-                    <p className="text-sm font-black text-slate-700">예상 문항 배분</p>
-                    <span className={`text-[11px] font-bold px-2 py-0.5 rounded ${allocationPreview.result.coverageNote ? 'bg-amber-50 text-amber-600' : 'bg-indigo-50 text-indigo-500'}`}>
-                      {allocationPreview.result.coverageNote ? '일부 조합만 포함' : '균형 배분'}
-                    </span>
-                  </div>
+                  <p className="text-sm font-black text-slate-700 mb-2.5">예상 문항 배분</p>
+
+                  {conceptCoverage && (
+                    <>
+                      <div className="grid grid-cols-3 gap-2 mb-2.5">
+                        <div className="bg-slate-50 rounded-xl py-2 text-center">
+                          <p className="text-[11px] font-bold text-slate-400">선택 문법 개념</p>
+                          <p className="text-base font-black text-slate-700">{conceptCoverage.selected}개</p>
+                        </div>
+                        <div className="bg-indigo-50 rounded-xl py-2 text-center">
+                          <p className="text-[11px] font-bold text-indigo-400">출제 예정 개념</p>
+                          <p className="text-base font-black text-indigo-600">{conceptCoverage.included}개</p>
+                        </div>
+                        <div className="bg-slate-50 rounded-xl py-2 text-center">
+                          <p className="text-[11px] font-bold text-slate-400">미출제 개념</p>
+                          <p className="text-base font-black text-slate-500">{conceptCoverage.excluded}개</p>
+                        </div>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden mb-1">
+                        <div className="h-full bg-indigo-500" style={{ width: `${conceptCoverage.percent}%` }} />
+                      </div>
+                      <p className="text-[11px] text-slate-400 mb-2">선택한 문법 개념의 {conceptCoverage.percent}% 출제 예정</p>
+                      <p className={`text-xs font-bold mb-2 ${conceptCoverage.excluded > 0 ? 'text-amber-600' : 'text-indigo-500'}`}>
+                        {conceptCoverage.excluded > 0 ? '⚠️ ' : '✓ '}{conceptCoverage.message}
+                      </p>
+                      {conceptCoverage.excluded > 0 && (
+                        <div className="flex items-center justify-between mb-3">
+                          <span className="text-xs font-bold text-slate-500">출제 개념을 다시 선정할 수 있습니다.</span>
+                          <button onClick={handleReshuffle}
+                            className="flex-shrink-0 flex items-center gap-1 px-3 py-1.5 border border-indigo-200 text-indigo-600 text-xs font-black rounded-full hover:bg-indigo-50">
+                            ⇅ 출제 개념 다시 섞기
+                          </button>
+                        </div>
+                      )}
+
+                      {/* 출제 예정 개념 — 기본 접힘 */}
+                      <div className="mb-2">
+                        <button onClick={() => setShowIncludedConcepts(v => !v)}
+                          className="w-full flex items-center justify-between py-2 px-3 bg-indigo-50 rounded-xl">
+                          <span className="text-xs font-black text-indigo-600">✓ 출제 예정 개념 ({conceptCoverage.included}개)</span>
+                          <span className="text-xs text-indigo-400">{showIncludedConcepts ? '▲' : '▼'}</span>
+                        </button>
+                        {showIncludedConcepts && (
+                          <div className="mt-1.5 space-y-2.5 px-1">
+                            {includedConceptSummary.map(m => (
+                              <div key={m.id}>
+                                <p className="text-xs font-black text-slate-700 mb-1">{m.name} <span className="font-bold text-slate-400">({m.count})</span></p>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {m.mediums.flatMap(med => med.leafNames).map((name, j) => (
+                                    <span key={j} className="px-2 py-1 bg-slate-100 text-slate-600 text-[11px] font-bold rounded-lg">{name}</span>
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* 미출제 개념 — 있을 때만, 기본 접힘 */}
+                      {conceptCoverage.excluded > 0 && (
+                        <div className="mb-3">
+                          <button onClick={() => setShowExcludedConcepts(v => !v)}
+                            className="w-full flex items-center justify-between py-2 px-3 bg-slate-50 rounded-xl">
+                            <span className="text-xs font-black text-slate-500">⊝ 미출제 개념 ({conceptCoverage.excluded}개)</span>
+                            <span className="text-xs text-slate-400">{showExcludedConcepts ? '▲' : '▼'}</span>
+                          </button>
+                          {showExcludedConcepts && (
+                            <div className="mt-1.5 space-y-2.5 px-1">
+                              {excludedConceptSummary.map(m => (
+                                <div key={m.id}>
+                                  <p className="text-xs font-black text-slate-600 mb-1">{m.name} <span className="font-bold text-slate-400">({m.count})</span></p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {m.mediums.flatMap(med => med.leafNames).map((name, j) => (
+                                      <span key={j} className="px-2 py-1 bg-slate-100 text-slate-500 text-[11px] font-bold rounded-lg">{name}</span>
+                                    ))}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
+
                   <div className="flex h-2.5 rounded-full overflow-hidden bg-slate-100 mb-3">
                     {typeBreakdown.map((t, i) => (
                       <div key={t.code} className={ALLOCATION_BAR_COLORS[i % ALLOCATION_BAR_COLORS.length]}
@@ -1302,15 +1505,6 @@ export default function GrammarQuestionsPage() {
                       </div>
                     ))}
                   </div>
-                  <button onClick={() => setShowAllocationInfo(v => !v)}
-                    className="w-full text-center text-[11px] font-bold text-slate-400 hover:text-slate-500 mt-3 pt-2.5 border-t border-slate-100">
-                    문항 배분 안내 {showAllocationInfo ? '▲' : '▼'}
-                  </button>
-                  {showAllocationInfo && (
-                    <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
-                      {allocationPreview.result.coverageNote ?? '선택한 문법 개념과 문제 유형의 모든 조합에 문항 수를 고르게 배분합니다. 조합 수가 많으면 유형·개념별로 1문항씩 우선 배분한 뒤 남는 문항을 순서대로 추가 배분합니다.'}
-                    </p>
-                  )}
                 </div>
               )}
 

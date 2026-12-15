@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useState, useEffect, useCallback, useRef } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 
 interface PricingItem {
   id: string;
@@ -273,6 +274,23 @@ const SECTIONS: SectionConfig[] = [
   },
 ];
 
+// ─── 탭 구성 ──────────────────────────────────────────────────────────────────
+
+const TABS = ['지문분석', '워크북', '실전 변형 문제', '문법 문제 생성', '설정 및 통계'] as const;
+type TabKey = typeof TABS[number];
+
+// SECTIONS 각 항목이 어느 탭에 속하는지 — 가입 CON/메시지 발송은 콘텐츠 생성이 아니라
+// 운영 설정에 가까워 "설정 및 통계" 탭으로 묶는다.
+const SECTION_TABS: Record<string, TabKey> = {
+  signup: '설정 및 통계',
+  sms: '설정 및 통계',
+  pdf: '지문분석',
+  workbook: '워크북',
+  exam_direct: '실전 변형 문제',
+  exam_mock: '실전 변형 문제',
+  grammar: '문법 문제 생성',
+};
+
 // ─── 기본 모델 단가 ───────────────────────────────────────────────────────────
 
 const DEFAULT_MODEL_PRICING: Record<ModelKey, ModelPricing> = {
@@ -287,6 +305,7 @@ const MODEL_KEYS: ModelKey[] = ['gpt-5.1', 'gpt-5.5', 'gpt-5.6-luna', 'gpt-6.2-s
 // ─── 컴포넌트 ─────────────────────────────────────────────────────────────────
 
 export default function ConPricingPage() {
+  const [activeTab, setActiveTab] = useState<TabKey>('지문분석');
   const [pricing, setPricing] = useState<PricingItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Record<string, string>>({});
@@ -673,26 +692,62 @@ export default function ConPricingPage() {
         </p>
       </div>
 
+      {/* 탭 */}
+      <div className="flex gap-1 border-b border-slate-800 overflow-x-auto">
+        {TABS.map(tab => (
+          <button key={tab} onClick={() => setActiveTab(tab)}
+            className={`px-4 py-2.5 text-sm font-black whitespace-nowrap border-b-2 transition-colors ${
+              activeTab === tab ? 'border-yellow-400 text-white' : 'border-transparent text-slate-500 hover:text-slate-300'
+            }`}>
+            {tab}
+          </button>
+        ))}
+      </div>
+
       {loading ? (
         <div className="text-center py-16 text-slate-400 font-bold">불러오는 중...</div>
       ) : (
-        <div className="space-y-4">{SECTIONS.map(renderSectionCard)}</div>
-      )}
-
-      {/* CON 패키지 안내 */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-3">
-        <h3 className="text-sm font-black text-white">📦 CON 패키지 안내</h3>
-        <div className="grid grid-cols-3 gap-3">
-          {[{ amount: 1000, price: '10,000원' }, { amount: 3000, price: '30,000원' }, { amount: 5000, price: '50,000원' }].map(pkg => (
-            <div key={pkg.amount} className="bg-slate-800 rounded-xl px-4 py-3 text-center">
-              <p className="text-xl font-black text-yellow-400">{pkg.amount.toLocaleString()} C</p>
-              <p className="text-xs font-bold text-slate-400 mt-1">{pkg.price}</p>
-            </div>
-          ))}
+        <div className="space-y-4">
+          {SECTIONS.filter(s => SECTION_TABS[s.key] === activeTab).map(renderSectionCard)}
+          {activeTab === '설정 및 통계' && <SettingsAndStatsExtra
+            costSaveStatus={costSaveStatus} exchangeRate={exchangeRate} rateDate={rateDate} rateError={rateError}
+            modelPricing={modelPricing} setModelPricing={setModelPricing}
+            usageStatsDays={usageStatsDays} setUsageStatsDays={setUsageStatsDays}
+            usageStatsLoading={usageStatsLoading} effortStats={effortStats}
+            retryStatsDays={retryStatsDays} setRetryStatsDays={setRetryStatsDays}
+            retryStatsLoading={retryStatsLoading} retryStats={retryStats} retryStatsTotal={retryStatsTotal}
+          />}
         </div>
-        <p className="text-xs text-slate-500 font-bold">위 패키지 정보는 참고용입니다. 실제 충전은 학원 관리 페이지에서 직접 진행해주세요.</p>
-      </div>
+      )}
+    </div>
+  );
+}
 
+interface SettingsAndStatsExtraProps {
+  costSaveStatus: 'idle' | 'saving' | 'saved';
+  exchangeRate: number;
+  rateDate: string;
+  rateError: boolean;
+  modelPricing: Record<ModelKey, ModelPricing>;
+  setModelPricing: Dispatch<SetStateAction<Record<ModelKey, ModelPricing>>>;
+  usageStatsDays: number;
+  setUsageStatsDays: Dispatch<SetStateAction<number>>;
+  usageStatsLoading: boolean;
+  effortStats: EffortStat[];
+  retryStatsDays: number;
+  setRetryStatsDays: Dispatch<SetStateAction<number>>;
+  retryStatsLoading: boolean;
+  retryStats: RetryStat[];
+  retryStatsTotal: number;
+}
+
+function SettingsAndStatsExtra({
+  costSaveStatus, exchangeRate, rateDate, rateError, modelPricing, setModelPricing,
+  usageStatsDays, setUsageStatsDays, usageStatsLoading, effortStats,
+  retryStatsDays, setRetryStatsDays, retryStatsLoading, retryStats, retryStatsTotal,
+}: SettingsAndStatsExtraProps) {
+  return (
+    <>
       {/* 원가 계산기 */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
         <div className="flex items-start justify-between gap-3">
@@ -899,6 +954,6 @@ export default function ConPricingPage() {
           </div>
         )}
       </div>
-    </div>
+    </>
   );
 }

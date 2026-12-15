@@ -209,7 +209,11 @@ export async function POST(request: NextRequest) {
     .in('id', body.categoryIds)
     .eq('is_generatable', true)
     .eq('is_active', true);
-  const validCategoryIds = (catRows ?? []).map(c => c.id);
+  // DB가 반환하는 행 순서는 요청 순서와 무관하다. 프론트 미리보기가 계산한 배분(diagonal 순서
+  // 기반)과 실제 생성이 정확히 같은 결과를 내려면, 클라이언트가 보낸 categoryIds의 순서를
+  // 그대로 유지한 채 유효한 것만 걸러내야 한다(순서를 DB 조회 순서로 바꾸면 안 됨).
+  const validCategoryIdSet = new Set((catRows ?? []).map(c => c.id));
+  const validCategoryIds = body.categoryIds.filter(id => validCategoryIdSet.has(id));
   const categoryNameById: Record<number, string> = {};
   for (const c of catRows ?? []) categoryNameById[c.id] = c.name;
   if (validCategoryIds.length === 0) {
@@ -228,7 +232,9 @@ export async function POST(request: NextRequest) {
   if (!diffRes.data) return NextResponse.json({ error: '난이도가 유효하지 않습니다.' }, { status: 400 });
   const typeRowByCode: Record<string, typeof typeRows[number]> = {};
   for (const t of typeRows) typeRowByCode[t.code] = t;
-  const validTypes = typeRows.map(t => t.code);
+  // 개념과 마찬가지로 유형도 클라이언트가 보낸 순서를 유지한 채 유효한 것만 걸러낸다.
+  const validTypeSet = new Set(typeRows.map(t => t.code));
+  const validTypes = body.questionTypes.filter(t => validTypeSet.has(t));
 
   // 3) 호환성 매트릭스
   const { data: compatRows } = await db
