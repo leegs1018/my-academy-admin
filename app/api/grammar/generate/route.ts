@@ -21,6 +21,11 @@ const REASONING_EFFORT = 'medium' as const;
 // 유형별 max_output_tokens에 이 여유분을 더해준다 (기존 generate-exam-questions와 동일한 이유).
 const REASONING_TOKEN_BUDGET = 4000;
 const MAX_CONCURRENT_BATCHES = 4;
+// AI 2차 검증은 "새 문제를 만드는" 생성과 달리 "이미 만든 문제가 규칙을 어겼는지 판단"만
+// 하므로 생성보다 낮은 추론 강도로도 충분하다(GPT 피드백 기반). 응답시간을 줄여 전체 실행
+// 시간을 Vercel maxDuration 아래로 유지하는 것이 목적이라, 품질 저하가 보이면 이 값만 올리면 된다.
+const VALIDATION_REASONING_EFFORT = 'low' as const;
+const VALIDATION_REASONING_TOKEN_BUDGET = 1500;
 
 // 학습 수준(학년) 프로필은 어휘·문장 길이·구조·소재만 결정하고, 문법적 판단 난이도는
 // 별도의 난이도(하/중/상) 프로필이 담당한다 — 두 축이 섞이지 않도록 모든 학년 공통으로
@@ -632,77 +637,54 @@ export async function POST(request: NextRequest) {
     }
   };
 
-  // 동시 호출 수 제한 큐
-  let cursor = 0;
-  const workers = Array.from({ length: Math.min(MAX_CONCURRENT_BATCHES, batches.length) }, async () => {
-    while (cursor < batches.length) {
-      const idx = cursor++;
-      await runBatch(batches[idx]);
-    }
-  });
-  await Promise.all(workers);
-
-  await db.from('grammar_generation_jobs').update({ status: 'validating', heartbeat_at: new Date().toISOString() }).eq('id', job.id);
-
   // 9) AI 2차 검증 — Layer1 필수규칙 + Layer2 validation_conditions + Layer3 model_answer_rules
   //    배치 단위로 "복수 정답 가능성/문법 오류/개념 불일치"를 재확인하고, 실패분만 1회 재생성한다.
-  //    생성 단계와 마찬가지로 동시 호출 수를 제한한 워커 큐로 처리한다 — 과거에는 유형별·배치별로
-  //    순차 처리했는데, 문항 수가 많아질수록(예: 50문항) 검증 배치 수도 늘어나 전체 실행 시간이
-  //    선형으로 늘어났고, Vercel 함수 실행 시간 제한(maxDuration)을 넘겨 응답이 중간에 끊기는
-  //    문제가 있었다(끊기면 Vercel이 JSON이 아닌 자체 오류 페이지를 반환해 프론트의 res.json()이
-  //    "Unexpected token... is not valid JSON" 에러를 던짐).
-  const successSlots = slots.filter(s => resultsBySlotId[s.questionId]);
-  const slotsByTypeForValidation: Record<string, Slot[]> = {};
-  for (const s of successSlots) (slotsByTypeForValidation[s.questionType] ??= []).push(s);
-
-  interface ValidationChunk { type: string; chunk: Slot[]; }
-  const validationChunks: ValidationChunk[] = [];
-  for (const type of Object.keys(slotsByTypeForValidation)) {
-    const typeRow = typeRowByCode[type];
-    const batchSize = Math.max(1, typeRow?.batch_size ?? 5);
-    const arr = slotsByTypeForValidation[type];
-    for (let i = 0; i < arr.length; i += batchSize) {
-      validationChunks.push({ type, chunk: arr.slice(i, i + batchSize) });
-    }
-  }
-
-  const runValidationChunk = async ({ type, chunk }: ValidationChunk): Promise<void> => {
+  //    과거에는 "전체 배치 생성 완료 → 전체 배치 검증 시작"의 2단계 구조였는데, 재시도로 오래
+  //    걸리는 배치 하나가 다른 워커들의 검증 시작까지 막는 배리어가 되어, 문항 수가 많아질수록
+  //    (예: 50문항) 전체 실행 시간이 Vercel 함수 실행 시간 제한(maxDuration)을 넘겨 응답이 중간에
+  //    끊기는 문제가 있었다(끊기면 Vercel이 JSON이 아닌 자체 오류 페이지를 반환해 프론트의
+  //    res.json()이 "Unexpected token... is not valid JSON" 에러를 던짐). 이번에는 배치별로
+  //    생성→검증을 같은 워커 안에서 바로 이어 붙여(파이프라인 처리, GPT 피드백 기반), 끝난 워커가
+  //    배리어 없이 바로 다음 배치로 넘어가게 한다. 검증은 생성보다 가벼운 판단 작업이므로 추론
+  //    강도도 별도로 낮춘다.
+  const runValidationChunk = async (type: string, chunk: Slot[]): Promise<void> => {
+    if (chunk.length === 0) return;
     const typeRow = typeRowByCode[type];
     const questions = chunk.map(s => resultsBySlotId[s.questionId]);
 
-      // 검증 AI는 생성 AI와 다른 필드 집합을 받는다(GPT 피드백의 "생성/검증 필드 분리" 기준) —
-      // judgment_rules/restrictions/validation_conditions 중심, distractor_rules/examples 등은 제외.
-      // 동일 개념이 여러 문항에 걸쳐 있어도 규칙은 한 번만 제시한다.
-      const uniqueCatIdsInChunk = [...new Set(chunk.map(s => s.categoryId))];
-      const conceptValidationBlocks = uniqueCatIdsInChunk.map(categoryId => {
-        const rule = conceptRuleByCategory[categoryId];
-        const diffGuide = (rule?.difficulty_guidelines as Record<string, unknown> | null)?.[body.difficulty];
-        const lines = [
-          `[문법 개념: ${categoryNameById[categoryId] ?? categoryId}]`,
-          rule?.definition ? `정의: ${rule.definition}` : null,
-          rule?.target_forms ? `핵심 문법 구조: ${JSON.stringify(rule.target_forms)}` : null,
-          rule?.learning_objectives ? `평가 목표: ${JSON.stringify(rule.learning_objectives)}` : null,
-          rule?.concept_scope ? `출제 범위: ${JSON.stringify(rule.concept_scope)}` : null,
-          rule?.judgment_rules ? `정답 판단 기준: ${JSON.stringify(rule.judgment_rules)}` : null,
-          rule?.confusing_concepts ? `혼동 개념(출제 대상이 바뀌지 않았는지 확인용): ${JSON.stringify(rule.confusing_concepts)}` : null,
-          rule?.restrictions ? `출제 제한 사항: ${JSON.stringify(rule.restrictions)}` : null,
-          rule?.validation_conditions ? `개념별 검증 조건: ${JSON.stringify(rule.validation_conditions)}` : null,
-          rule?.explanation_rules ? `해설 작성 기준(해설 검증용): ${JSON.stringify(rule.explanation_rules)}` : null,
-          diffGuide ? `이 개념의 난이도(${body.difficulty}) 적용 기준: ${JSON.stringify(diffGuide)}` : null,
-        ].filter(Boolean).join('\n');
-        return lines;
-      }).join('\n\n');
+    // 검증 AI는 생성 AI와 다른 필드 집합을 받는다(GPT 피드백의 "생성/검증 필드 분리" 기준) —
+    // judgment_rules/restrictions/validation_conditions 중심, distractor_rules/examples 등은 제외.
+    // 동일 개념이 여러 문항에 걸쳐 있어도 규칙은 한 번만 제시한다.
+    const uniqueCatIdsInChunk = [...new Set(chunk.map(s => s.categoryId))];
+    const conceptValidationBlocks = uniqueCatIdsInChunk.map(categoryId => {
+      const rule = conceptRuleByCategory[categoryId];
+      const diffGuide = (rule?.difficulty_guidelines as Record<string, unknown> | null)?.[body.difficulty];
+      const lines = [
+        `[문법 개념: ${categoryNameById[categoryId] ?? categoryId}]`,
+        rule?.definition ? `정의: ${rule.definition}` : null,
+        rule?.target_forms ? `핵심 문법 구조: ${JSON.stringify(rule.target_forms)}` : null,
+        rule?.learning_objectives ? `평가 목표: ${JSON.stringify(rule.learning_objectives)}` : null,
+        rule?.concept_scope ? `출제 범위: ${JSON.stringify(rule.concept_scope)}` : null,
+        rule?.judgment_rules ? `정답 판단 기준: ${JSON.stringify(rule.judgment_rules)}` : null,
+        rule?.confusing_concepts ? `혼동 개념(출제 대상이 바뀌지 않았는지 확인용): ${JSON.stringify(rule.confusing_concepts)}` : null,
+        rule?.restrictions ? `출제 제한 사항: ${JSON.stringify(rule.restrictions)}` : null,
+        rule?.validation_conditions ? `개념별 검증 조건: ${JSON.stringify(rule.validation_conditions)}` : null,
+        rule?.explanation_rules ? `해설 작성 기준(해설 검증용): ${JSON.stringify(rule.explanation_rules)}` : null,
+        diffGuide ? `이 개념의 난이도(${body.difficulty}) 적용 기준: ${JSON.stringify(diffGuide)}` : null,
+      ].filter(Boolean).join('\n');
+      return lines;
+    }).join('\n\n');
 
-      const majorValidationBlocks = [...new Set(uniqueCatIdsInChunk.map(id => majorNameByCategoryId[id]).filter((n): n is string => !!n))]
-        .map(name => {
-          const rules = majorRulesByName[name];
-          if (!Array.isArray(rules) || rules.length === 0) return null;
-          return `[대분류 공통 규칙: ${name}]\n${rules.map((r, i2) => `${i2 + 1}. ${r}`).join('\n')}`;
-        }).filter(Boolean).join('\n\n');
+    const majorValidationBlocks = [...new Set(uniqueCatIdsInChunk.map(id => majorNameByCategoryId[id]).filter((n): n is string => !!n))]
+      .map(name => {
+        const rules = majorRulesByName[name];
+        if (!Array.isArray(rules) || rules.length === 0) return null;
+        return `[대분류 공통 규칙: ${name}]\n${rules.map((r, i2) => `${i2 + 1}. ${r}`).join('\n')}`;
+      }).filter(Boolean).join('\n\n');
 
-      const validationAssignmentList = chunk.map((s, i2) => `${i2}번 문항 → 개념: ${categoryNameById[s.categoryId] ?? s.categoryId}`).join('\n');
+    const validationAssignmentList = chunk.map((s, i2) => `${i2}번 문항 → 개념: ${categoryNameById[s.categoryId] ?? s.categoryId}`).join('\n');
 
-      const validationPrompt = `다음은 "${typeRow?.name}" 유형으로 생성된 문법 문제들이다. 각 문항에 대해 아래를 확인하라.
+    const validationPrompt = `다음은 "${typeRow?.name}" 유형으로 생성된 문법 문제들이다. 각 문항에 대해 아래를 확인하라.
 1) 반드시 지켜야 하는 규칙 위반 여부: ${JSON.stringify(typeRow?.common_validation_rules)}
 ${majorValidationBlocks ? `2) 대분류 공통 규칙 위반 여부:\n${majorValidationBlocks}\n\n` : ''}3) 개념별 상세 규칙 및 검증 조건 충족 여부:
 ${conceptValidationBlocks}
@@ -715,47 +697,54 @@ ${validationAssignmentList}
 문항: ${JSON.stringify(questions)}
 
 각 문항에 대해 {"index": 0부터시작, "valid": true/false, "reason": "불합격 사유(합격이면 빈 문자열)"} 형태의 JSON 배열로만 응답하라. 배열 길이는 ${chunk.length}개여야 한다.`;
-      try {
-        const startedAt = Date.now();
-        const response = await client.chat.completions.create({
-          model: GRAMMAR_MODEL,
-          max_completion_tokens: 1500 + REASONING_TOKEN_BUDGET,
-          messages: [{ role: 'user', content: validationPrompt }],
-          reasoning_effort: REASONING_EFFORT,
-        });
-        logAiUsage({
-          feature: 'grammar_question', questionType: type, model: GRAMMAR_MODEL, step: 'validate',
-          usage: response.usage, durationMs: Date.now() - startedAt, academyId,
-          finishReason: response.choices[0]?.finish_reason, reasoningEffort: REASONING_EFFORT,
-        });
-        const raw = response.choices[0]?.message?.content ?? '';
-        const verdicts = JSON.parse(extractJson(raw)) as { index: number; valid: boolean; reason?: string }[];
-        for (const v of verdicts) {
-          if (!v.valid) {
-            const slot = chunk[v.index];
-            if (slot) {
-              // 검증 실패 — 1회만 재생성 시도(동일 프롬프트, 배치 크기 1).
-              // 이 슬롯은 1단계에서 이미 generated_count에 집계됐으므로, 재생성이 끝까지
-              // 실패해 null로 떨어진 경우에만 generated→failed로 보정한다.
-              await runBatch([slot], false);
-              if (!resultsBySlotId[slot.questionId]) await reportProgress(-1, 1);
-            }
+    try {
+      const startedAt = Date.now();
+      const response = await client.chat.completions.create({
+        model: GRAMMAR_MODEL,
+        max_completion_tokens: 1500 + VALIDATION_REASONING_TOKEN_BUDGET,
+        messages: [{ role: 'user', content: validationPrompt }],
+        reasoning_effort: VALIDATION_REASONING_EFFORT,
+      });
+      logAiUsage({
+        feature: 'grammar_question', questionType: type, model: GRAMMAR_MODEL, step: 'validate',
+        usage: response.usage, durationMs: Date.now() - startedAt, academyId,
+        finishReason: response.choices[0]?.finish_reason, reasoningEffort: VALIDATION_REASONING_EFFORT,
+      });
+      const raw = response.choices[0]?.message?.content ?? '';
+      const verdicts = JSON.parse(extractJson(raw)) as { index: number; valid: boolean; reason?: string }[];
+      for (const v of verdicts) {
+        if (!v.valid) {
+          const slot = chunk[v.index];
+          if (slot) {
+            // 검증 실패 — 1회만 재생성 시도(동일 프롬프트, 배치 크기 1).
+            // 이 슬롯은 1단계에서 이미 generated_count에 집계됐으므로, 재생성이 끝까지
+            // 실패해 null로 떨어진 경우에만 generated→failed로 보정한다.
+            await runBatch([slot], false);
+            if (!resultsBySlotId[slot.questionId]) await reportProgress(-1, 1);
           }
         }
-      } catch (e) {
-        console.error(`[grammar/generate] AI 2차 검증 실패(type=${type}):`, e);
       }
+    } catch (e) {
+      console.error(`[grammar/generate] AI 2차 검증 실패(type=${type}):`, e);
+    }
     await db.from('grammar_generation_jobs').update({ heartbeat_at: new Date().toISOString() }).eq('id', job.id);
   };
 
-  let validationCursor = 0;
-  const validationWorkers = Array.from({ length: Math.min(MAX_CONCURRENT_BATCHES, validationChunks.length) }, async () => {
-    while (validationCursor < validationChunks.length) {
-      const idx = validationCursor++;
-      await runValidationChunk(validationChunks[idx]);
+  const runBatchPipeline = async (batchSlots: Slot[]): Promise<void> => {
+    await runBatch(batchSlots);
+    const successChunk = batchSlots.filter(s => resultsBySlotId[s.questionId]);
+    await runValidationChunk(batchSlots[0].questionType, successChunk);
+  };
+
+  // 동시 호출 수 제한 큐 — 생성과 검증을 합친 하나의 작업 단위를 워커 큐로 처리한다.
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(MAX_CONCURRENT_BATCHES, batches.length) }, async () => {
+    while (cursor < batches.length) {
+      const idx = cursor++;
+      await runBatchPipeline(batches[idx]);
     }
   });
-  await Promise.all(validationWorkers);
+  await Promise.all(workers);
 
   // 10) 최종 집계 + 미달분 환불
   const finalQuestions = slots.map(s => resultsBySlotId[s.questionId]).filter(Boolean) as Record<string, unknown>[];
