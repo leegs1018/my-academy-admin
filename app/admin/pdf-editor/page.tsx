@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom';
 import Image from 'next/image';
 import { supabase } from '@/lib/supabase';
 import { useProgressSimulator } from '@/lib/useProgressSimulator';
-import ProgressBar from '@/components/ProgressBar';
+import GenerationProgressCard, { type ProgressCardItem } from '@/components/GenerationProgressCard';
 import { trackEvent } from '@/lib/trackEvent';
 import { notifyConBalanceChanged, CON_BALANCE_CHANGED_EVENT } from '@/lib/conBalance';
 import ConInsufficientModal from '@/components/ConInsufficientModal';
@@ -358,6 +358,7 @@ export default function PdfEditorPage() {
   const [loading, setLoading] = useState(false);
   const [loadingMsg, setLoadingMsg] = useState('');
   const genProgress = useProgressSimulator(20);
+  const [inputProgressItems, setInputProgressItems] = useState<ProgressCardItem[]>([]);
   const [inputResults, setInputResults] = useState<WorkbookResult[]>([]);
   const [activeInputResultTab, setActiveInputResultTab] = useState(0);
   const [inputSaveStatusMap, setInputSaveStatusMap] = useState<Record<number, 'idle' | 'saving' | 'done' | 'error'>>({});
@@ -392,6 +393,7 @@ export default function PdfEditorPage() {
   const [mockLoading, setMockLoading] = useState(false);
   const [mockLoadingMsg, setMockLoadingMsg] = useState('');
   const mockGenProgress = useProgressSimulator(20);
+  const [mockProgressItems, setMockProgressItems] = useState<ProgressCardItem[]>([]);
   const [mockError, setMockError] = useState<string | null>(null);
   const [mockResults, setMockResults] = useState<WorkbookResult[]>([]);
   const [activeMockResultTab, setActiveMockResultTab] = useState(0);
@@ -796,25 +798,32 @@ export default function PdfEditorPage() {
     let completedCount = 0;
     setMockLoadingMsg(`0/${validKeys.length}개 지문 생성 중...`);
     mockGenProgress.start(validKeys.length);
+    setMockProgressItems(validKeys.map(key => ({ label: `${parseMockKey(key).num}번 지문`, status: 'active' as const })));
     try {
       const settled = await Promise.allSettled(
         validKeys.map(async (key, i) => {
           const { year, grade, institution, num } = parseMockKey(key);
           const text = mockPassageMap[key];
-          // mockMeta는 CON 차감 내역에 표시되는 안내문 용도이므로, 여러 시험을 섞어
-          // 선택했더라도 각 문항 자신의 시험 정보(연도/학년/시험명)를 그대로 전달한다.
-          const res = await fetch('/api/process-pdf', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text, difficulty: mockDifficulty, academy_id: session.user.id, feature_key: 'mock_workbook', mockMeta: { year, grade, institution, numbers: [num] } }),
-          });
-          const json = JSON.parse(await res.text()) as { data?: GeneratedMaterials; error?: string };
-          if (!res.ok) throw new Error(json.error || `${num}번 생성 오류`);
-          resultSlots[i] = { number: num, year, grade, institution, passageText: text, materials: json.data as GeneratedMaterials };
-          completedCount++;
-          setMockLoadingMsg(`${completedCount}/${validKeys.length}개 지문 생성 완료...`);
-          mockGenProgress.complete();
-          setMockResults(resultSlots.filter((r): r is WorkbookResult => r !== null));
+          try {
+            // mockMeta는 CON 차감 내역에 표시되는 안내문 용도이므로, 여러 시험을 섞어
+            // 선택했더라도 각 문항 자신의 시험 정보(연도/학년/시험명)를 그대로 전달한다.
+            const res = await fetch('/api/process-pdf', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text, difficulty: mockDifficulty, academy_id: session.user.id, feature_key: 'mock_workbook', mockMeta: { year, grade, institution, numbers: [num] } }),
+            });
+            const json = JSON.parse(await res.text()) as { data?: GeneratedMaterials; error?: string };
+            if (!res.ok) throw new Error(json.error || `${num}번 생성 오류`);
+            resultSlots[i] = { number: num, year, grade, institution, passageText: text, materials: json.data as GeneratedMaterials };
+            completedCount++;
+            setMockLoadingMsg(`${completedCount}/${validKeys.length}개 지문 생성 완료...`);
+            mockGenProgress.complete();
+            setMockProgressItems(prev => prev.map((it, j) => j === i ? { ...it, status: 'done' } : it));
+            setMockResults(resultSlots.filter((r): r is WorkbookResult => r !== null));
+          } catch (e) {
+            setMockProgressItems(prev => prev.map((it, j) => j === i ? { ...it, status: 'error' } : it));
+            throw e;
+          }
         })
       );
       const firstFailed = settled.find(r => r.status === 'rejected');
@@ -958,6 +967,7 @@ export default function PdfEditorPage() {
     }
 
     genProgress.start(validPassages.length);
+    setInputProgressItems(validPassages.map((_, i) => ({ label: `지문 ${i + 1}`, status: 'active' as const })));
     try {
       const { data: { user } } = await supabase.auth.getUser();
       const resultSlots = new Array<WorkbookResult | null>(validPassages.length).fill(null);
@@ -965,21 +975,27 @@ export default function PdfEditorPage() {
       const settled = await Promise.allSettled(
         validPassages.map(async (card, i) => {
           const text = effectiveText(card).trim();
-          const res = await fetch('/api/process-pdf', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text, difficulty, academy_id: user?.id }),
-            signal: controller.signal,
-          });
-          const rawText = await res.text();
-          let json: { data?: GeneratedMaterials; error?: string };
-          try { json = JSON.parse(rawText); } catch { throw new Error('AI 응답을 처리할 수 없습니다. 다시 시도해주세요.'); }
-          if (!res.ok) throw new Error(json.error || '오류가 발생했습니다.');
-          resultSlots[i] = { number: String(i + 1), passageText: text, materials: json.data as GeneratedMaterials };
-          completedCount++;
-          genProgress.complete();
-          if (validPassages.length > 1) setLoadingMsg(`${completedCount}/${validPassages.length}개 지문 생성 완료...`);
-          setInputResults(resultSlots.filter((r): r is WorkbookResult => r !== null));
+          try {
+            const res = await fetch('/api/process-pdf', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text, difficulty, academy_id: user?.id }),
+              signal: controller.signal,
+            });
+            const rawText = await res.text();
+            let json: { data?: GeneratedMaterials; error?: string };
+            try { json = JSON.parse(rawText); } catch { throw new Error('AI 응답을 처리할 수 없습니다. 다시 시도해주세요.'); }
+            if (!res.ok) throw new Error(json.error || '오류가 발생했습니다.');
+            resultSlots[i] = { number: String(i + 1), passageText: text, materials: json.data as GeneratedMaterials };
+            completedCount++;
+            genProgress.complete();
+            setInputProgressItems(prev => prev.map((it, j) => j === i ? { ...it, status: 'done' } : it));
+            if (validPassages.length > 1) setLoadingMsg(`${completedCount}/${validPassages.length}개 지문 생성 완료...`);
+            setInputResults(resultSlots.filter((r): r is WorkbookResult => r !== null));
+          } catch (e) {
+            setInputProgressItems(prev => prev.map((it, j) => j === i ? { ...it, status: 'error' } : it));
+            throw e;
+          }
         })
       );
       const firstFailed = settled.find(r => r.status === 'rejected');
@@ -1120,7 +1136,9 @@ export default function PdfEditorPage() {
             </p>
             {loading && (
               <>
-                <div className="mt-5"><ProgressBar percent={genProgress.percent} colorClassName="bg-indigo-500" /></div>
+                <div className="mt-5">
+                  <GenerationProgressCard icon="📝" title="지문을 분석하고 있습니다." percent={genProgress.percent} items={inputProgressItems} />
+                </div>
                 <p className="text-slate-400 font-bold text-sm mt-3">30~60초 정도 소요될 수 있어요</p>
               </>
             )}
@@ -1696,7 +1714,9 @@ export default function PdfEditorPage() {
               <div className="bg-white rounded-[2.5rem] p-12 text-center shadow-2xl max-w-sm mx-4 w-full">
                 <div className="w-16 h-16 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto mb-6" />
                 <p className="font-black text-indigo-600 text-xl animate-pulse">{mockLoadingMsg}</p>
-                <div className="mt-5"><ProgressBar percent={mockGenProgress.percent} colorClassName="bg-indigo-500" /></div>
+                <div className="mt-5">
+                  <GenerationProgressCard icon="📝" title="모의고사 지문을 분석하고 있습니다." percent={mockGenProgress.percent} items={mockProgressItems} />
+                </div>
                 <p className="text-slate-400 font-bold text-sm mt-3">지문당 30~60초 소요됩니다</p>
               </div>
             </div>
