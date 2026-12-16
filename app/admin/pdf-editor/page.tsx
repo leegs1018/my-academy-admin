@@ -1127,21 +1127,11 @@ export default function PdfEditorPage() {
     <div className="pb-32">
       <ConInsufficientModal isOpen={!!conModal} onClose={() => setConModal(null)} required={conModal?.required ?? 0} balance={conModal?.balance ?? 0} />
 
-      {(loading || passages.some(p => p.ocrLoading)) && (
+      {passages.some(p => p.ocrLoading) && (
         <div className="no-print fixed inset-0 bg-indigo-900/60 backdrop-blur-md z-[200] flex items-center justify-center">
           <div className="bg-white rounded-[2.5rem] p-12 text-center shadow-2xl max-w-sm mx-4 w-full">
             <div className="w-16 h-16 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto mb-6" />
-            <p className="font-black text-indigo-600 text-xl animate-pulse">
-              {passages.some(p => p.ocrLoading) ? '이미지에서 텍스트를 추출하고 있어요... 🔍' : loadingMsg}
-            </p>
-            {loading && (
-              <>
-                <div className="mt-5">
-                  <GenerationProgressCard icon="📝" title="지문을 분석하고 있습니다." percent={genProgress.percent} items={inputProgressItems} />
-                </div>
-                <p className="text-slate-400 font-bold text-sm mt-3">30~60초 정도 소요될 수 있어요</p>
-              </>
-            )}
+            <p className="font-black text-indigo-600 text-xl animate-pulse">이미지에서 텍스트를 추출하고 있어요... 🔍</p>
           </div>
         </div>
       )}
@@ -1299,10 +1289,17 @@ export default function PdfEditorPage() {
             )}
             <button onClick={handleGenerate} disabled={!canGenerate}
               className="mt-3 w-full bg-indigo-600 text-white py-5 rounded-2xl font-black text-xl shadow-xl hover:bg-indigo-700 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed">
-              {passages.filter(p => effectiveText(p).trim().length >= 50).length > 1
-                ? `AI로 문제 생성하기 (${passages.filter(p => effectiveText(p).trim().length >= 50).length}개 지문) 🚀`
-                : 'AI로 문제 생성하기 🚀'}
+              {loading
+                ? `⏳ AI가 분석 중... (지문 ${inputProgressItems.filter(i => i.status === 'done').length}/${inputProgressItems.length} 완료)`
+                : passages.filter(p => effectiveText(p).trim().length >= 50).length > 1
+                  ? `AI로 문제 생성하기 (${passages.filter(p => effectiveText(p).trim().length >= 50).length}개 지문) 🚀`
+                  : 'AI로 문제 생성하기 🚀'}
             </button>
+            {loading && (
+              <div className="mt-3">
+                <GenerationProgressCard icon="📝" title="지문을 분석하고 있습니다." subtitle={loadingMsg} percent={genProgress.percent} items={inputProgressItems} />
+              </div>
+            )}
           </div>
 
           {/* ── 결과 영역 ── */}
@@ -1709,18 +1706,6 @@ export default function PdfEditorPage() {
       {/* ══ 모의고사 지문 탭 ══ */}
       {activeMainTab === 'mock' && (
         <>
-          {mockLoading && (
-            <div className="no-print fixed inset-0 bg-indigo-900/60 backdrop-blur-md z-[200] flex items-center justify-center">
-              <div className="bg-white rounded-[2.5rem] p-12 text-center shadow-2xl max-w-sm mx-4 w-full">
-                <div className="w-16 h-16 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto mb-6" />
-                <p className="font-black text-indigo-600 text-xl animate-pulse">{mockLoadingMsg}</p>
-                <div className="mt-5">
-                  <GenerationProgressCard icon="📝" title="모의고사 지문을 분석하고 있습니다." percent={mockGenProgress.percent} items={mockProgressItems} />
-                </div>
-                <p className="text-slate-400 font-bold text-sm mt-3">지문당 30~60초 소요됩니다</p>
-              </div>
-            </div>
-          )}
           <div className="no-print bg-white p-8 rounded-[2.5rem] shadow-xl border border-slate-100 mb-8">
             <div className="mb-6">
               <label className="text-sm font-black text-slate-600 mb-2 block">제목 (PDF 파일명)</label>
@@ -1840,8 +1825,15 @@ export default function PdfEditorPage() {
             {mockError && <div className="mb-4 p-4 bg-rose-50 border border-rose-200 rounded-2xl"><p className="text-rose-600 font-black">⚠️ {mockError}</p></div>}
             <button onClick={handleMockGenerate} disabled={!canMockGenerate}
               className="w-full bg-indigo-600 text-white py-5 rounded-2xl font-black text-xl shadow-xl hover:bg-indigo-700 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed">
-              {mockSelectedNumbers.length > 1 ? `AI로 워크북 ${mockSelectedNumbers.length}개 생성하기 🚀` : 'AI로 워크북 생성하기 🚀'}
+              {mockLoading
+                ? `⏳ AI가 분석 중... (지문 ${mockProgressItems.filter(i => i.status === 'done').length}/${mockProgressItems.length} 완료)`
+                : mockSelectedNumbers.length > 1 ? `AI로 워크북 ${mockSelectedNumbers.length}개 생성하기 🚀` : 'AI로 워크북 생성하기 🚀'}
             </button>
+            {mockLoading && (
+              <div className="mt-3">
+                <GenerationProgressCard icon="📝" title="모의고사 지문을 분석하고 있습니다." subtitle={mockLoadingMsg} percent={mockGenProgress.percent} items={mockProgressItems} />
+              </div>
+            )}
           </div>
 
           {mockResults.length > 0 && (() => {
