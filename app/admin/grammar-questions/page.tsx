@@ -970,6 +970,12 @@ export default function GrammarQuestionsPage() {
                       {q.sentence && <p className="text-sm bg-slate-50 rounded-lg p-2 mb-2">{q.sentence}</p>}
                       {q.original_sentence && <p className="text-sm bg-slate-50 rounded-lg p-2 mb-2">{q.original_sentence}</p>}
                       {q.korean_sentence && <p className="text-sm bg-slate-50 rounded-lg p-2 mb-2">{q.korean_sentence}</p>}
+                      {(q.conditions?.length || q.given_words?.length) ? (
+                        <div className="text-xs text-slate-500 space-y-0.5 mb-2">
+                          {q.conditions?.map((c, j) => <div key={j}>조건{j + 1}: {c}</div>)}
+                          {q.given_words?.length ? <div>제시어: {q.given_words.join(', ')}</div> : null}
+                        </div>
+                      ) : null}
                       {q.statements && (
                         <ul className="text-sm space-y-1 mb-2">
                           {q.statements.map((s, j) => <li key={j}>{String.fromCharCode(97 + j)}. {s}</li>)}
