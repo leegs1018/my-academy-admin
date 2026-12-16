@@ -77,6 +77,17 @@ interface HistoryItem {
   created_at: string;
 }
 
+interface RecoverableGrammarDraft {
+  id: string;
+  job_id: string | null;
+  category_ids: number[];
+  grade: string | null;
+  difficulty: string | null;
+  question_types: string[];
+  question_count: number;
+  created_at: string;
+}
+
 const STEP_LABELS = ['문법 개념', '학습 수준', '난이도', '문제 유형', '문항 수'];
 const CIRCLE_NUMS = ['①', '②', '③', '④', '⑤'];
 
@@ -521,6 +532,8 @@ export default function GrammarQuestionsPage() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyDate, setHistoryDate] = useState('');
   const [historyQuery, setHistoryQuery] = useState('');
+  const [recoverableDrafts, setRecoverableDrafts] = useState<RecoverableGrammarDraft[]>([]);
+  const [recoveringId, setRecoveringId] = useState<string | null>(null);
 
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -572,13 +585,87 @@ export default function GrammarQuestionsPage() {
     setHistoryLoading(false);
   }, [historyDate, historyQuery]);
 
+  // 생성은 됐지만 자동 저장까지 끝내지 못하고 남은 백업을 조회 — "지금 저장"으로 AI 재호출 없이 복구 가능.
+  const fetchRecoverableDrafts = useCallback(async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch('/api/grammar/drafts', { headers: { Authorization: `Bearer ${session.access_token}` } });
+      const json = await res.json() as { drafts?: RecoverableGrammarDraft[] };
+      if (res.ok) setRecoverableDrafts(json.drafts ?? []);
+    } catch { /* 복구 목록은 조회 실패해도 이력 조회 자체에는 영향 없음 */ }
+  }, []);
+
+  const dismissRecoverableDraft = useCallback(async (id: string) => {
+    if (!confirm('이 미저장 문제를 삭제할까요? 삭제하면 복구할 수 없습니다.')) return;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      await fetch(`/api/grammar/drafts?id=${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${session.access_token}` } });
+      setRecoverableDrafts(prev => prev.filter(d => d.id !== id));
+    } catch { /* ignore */ }
+  }, []);
+
+  const recoverDraft = useCallback(async (draftMeta: RecoverableGrammarDraft) => {
+    if (!draftMeta.job_id) { alert('job 정보가 없어 복구할 수 없습니다.'); return; }
+    setRecoveringId(draftMeta.id);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { alert('로그인이 필요합니다.'); return; }
+
+      const detailRes = await fetch('/api/grammar/drafts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ id: draftMeta.id }),
+      });
+      const detailJson = await detailRes.json() as { draft?: { questions: GrammarQuestion[] }; error?: string };
+      if (!detailRes.ok || !detailJson.draft) { alert(detailJson.error || '백업을 불러오지 못했습니다.'); return; }
+      const qs = detailJson.draft.questions;
+
+      const [qBlob, aBlob] = await Promise.all([
+        generateGrammarPdfBlob(qs, '', 'question'),
+        generateGrammarPdfBlob(qs, '', 'answer'),
+      ]);
+      if (!qBlob) { alert('PDF 생성에 실패했습니다.'); return; }
+
+      const urlRes = await fetch('/api/grammar/upload-urls', { method: 'POST', headers: { Authorization: `Bearer ${session.access_token}` } });
+      const urlJson = await urlRes.json() as { question?: { path: string; token: string }; answer?: { path: string; token: string } | null; error?: string };
+      if (!urlRes.ok || !urlJson.question) { alert(urlJson.error || '업로드 URL 발급에 실패했습니다.'); return; }
+
+      const { error: upErr } = await supabase.storage.from('pdf-history').uploadToSignedUrl(urlJson.question.path, urlJson.question.token, qBlob, { contentType: 'application/pdf' });
+      if (upErr) { alert(`PDF 업로드 실패: ${upErr.message}`); return; }
+      if (urlJson.answer && aBlob) {
+        await supabase.storage.from('pdf-history').uploadToSignedUrl(urlJson.answer.path, urlJson.answer.token, aBlob, { contentType: 'application/pdf' });
+      }
+
+      const saveRes = await fetch('/api/save-grammar-history', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({
+          jobId: draftMeta.job_id, questionPdfPath: urlJson.question.path, answerPdfPath: urlJson.answer?.path ?? null,
+          title: null, categoryIds: draftMeta.category_ids, grade: draftMeta.grade, difficulty: draftMeta.difficulty,
+          questionTypes: draftMeta.question_types,
+        }),
+      });
+      if (!saveRes.ok) { const j = await saveRes.json().catch(() => ({})) as { error?: string }; alert(j.error || '저장에 실패했습니다.'); return; }
+
+      alert('✅ 저장 완료! 생성 이력에서 확인하실 수 있습니다.');
+      setRecoverableDrafts(prev => prev.filter(d => d.id !== draftMeta.id));
+      loadHistory();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : '복구 중 오류가 발생했습니다.');
+    } finally {
+      setRecoveringId(null);
+    }
+  }, [loadHistory]);
+
   useEffect(() => { loadBootstrap(); loadPricing(); }, [loadBootstrap, loadPricing]);
   useEffect(() => {
     fetchConBalance();
     window.addEventListener(CON_BALANCE_CHANGED_EVENT, fetchConBalance);
     return () => window.removeEventListener(CON_BALANCE_CHANGED_EVENT, fetchConBalance);
   }, [fetchConBalance]);
-  useEffect(() => { if (activeTab === 'history') loadHistory(); }, [activeTab, loadHistory]);
+  useEffect(() => { if (activeTab === 'history') { loadHistory(); fetchRecoverableDrafts(); } }, [activeTab, loadHistory, fetchRecoverableDrafts]);
   useEffect(() => () => { if (pollTimerRef.current) clearInterval(pollTimerRef.current); }, []);
 
   // ─── 선택 로직 ─────────────────────────────────────────────────────────
@@ -935,6 +1022,51 @@ export default function GrammarQuestionsPage() {
           <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-xs font-bold text-amber-700">
             생성 이력은 생성일로부터 30일 후 자동 삭제됩니다.
           </div>
+
+          {/* 복구 가능한 미저장 문제 */}
+          {recoverableDrafts.length > 0 && (
+            <div className="bg-red-50 border border-red-200 rounded-2xl p-4 space-y-3">
+              <p className="text-sm font-black text-red-700">
+                ⚠️ 생성은 됐지만 이력에 저장되지 못한 문제가 {recoverableDrafts.length}건 있습니다
+              </p>
+              <p className="text-xs font-bold text-red-500">
+                생성 도중 저장이 실패했던 결과입니다. AI를 다시 호출하지 않으니 CON 재차감 없이 그대로 저장할 수 있습니다.
+              </p>
+              <div className="space-y-2">
+                {recoverableDrafts.map(d => {
+                  const conceptNames = d.category_ids.map(id => leafById.get(id)?.name).filter((n): n is string => !!n);
+                  const gradeName = bootstrap?.gradeProfiles.find(g => g.code === d.grade)?.name ?? d.grade ?? '-';
+                  const diffName = bootstrap?.difficultyProfiles.find(diff => diff.code === d.difficulty)?.name ?? d.difficulty ?? '-';
+                  return (
+                    <div key={d.id} className="flex items-center justify-between gap-3 bg-white border border-red-100 rounded-xl px-3 py-2">
+                      <div className="text-xs font-bold text-slate-600">
+                        <span className="font-black text-slate-800">{conceptNames[0] ?? '문법 문제'}</span>
+                        {conceptNames.length > 1 && ` 외 ${conceptNames.length - 1}개`}
+                        {' · '}{d.question_count}문항 · {gradeName} · {diffName}
+                        <span className="text-slate-400"> · {new Date(d.created_at).toLocaleString('ko-KR')}</span>
+                      </div>
+                      <div className="flex gap-2 flex-shrink-0">
+                        <button
+                          onClick={() => recoverDraft(d)}
+                          disabled={recoveringId === d.id}
+                          className="px-3 py-1.5 text-xs font-black bg-red-600 hover:bg-red-700 text-white rounded-lg transition-all disabled:opacity-50"
+                        >
+                          {recoveringId === d.id ? '저장 중...' : '💾 지금 저장'}
+                        </button>
+                        <button
+                          onClick={() => dismissRecoverableDraft(d.id)}
+                          disabled={recoveringId === d.id}
+                          className="px-3 py-1.5 text-xs font-black bg-slate-100 hover:bg-slate-200 text-slate-500 rounded-lg transition-all disabled:opacity-50"
+                        >
+                          삭제
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex flex-wrap gap-3 items-end">
             <div className="flex flex-col gap-1">
