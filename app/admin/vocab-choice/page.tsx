@@ -5,7 +5,7 @@ import { supabase } from '@/lib/supabase';
 import type { Session } from '@supabase/supabase-js';
 import Image from 'next/image';
 import { useProgressSimulator } from '@/lib/useProgressSimulator';
-import ProgressBar from '@/components/ProgressBar';
+import GenerationProgressCard, { type ProgressCardItem } from '@/components/GenerationProgressCard';
 import { trackEvent } from '@/lib/trackEvent';
 import { notifyConBalanceChanged, CON_BALANCE_CHANGED_EVENT } from '@/lib/conBalance';
 import { generateId } from '@/lib/uuid';
@@ -3213,6 +3213,7 @@ export default function WorkbookPage() {
   const [difficulty, setDifficulty] = useState<Difficulty>('b2');
   const [generating, setGenerating] = useState(false);
   const genProgress = useProgressSimulator(25);
+  const [genProgressItems, setGenProgressItems] = useState<ProgressCardItem[]>([]);
   const [generateError, setGenerateError] = useState('');
   const [allResults, setAllResults] = useState<TypeResult[]>([]);
   const [activeTypeTab, setActiveTypeTab] = useState(0);
@@ -3433,31 +3434,38 @@ export default function WorkbookPage() {
     setActiveResultTab(0);
     setShowAnswer(false);
     genProgress.start(typesArray.length);
+    setGenProgressItems(typesArray.map(type => ({ label: TYPE_LABELS[type], status: 'active' as const })));
 
     const resultSlots = new Array<TypeResult | null>(typesArray.length).fill(null);
     try {
       const settled = await Promise.allSettled(
         typesArray.map(async (type, ti) => {
-          const res = await fetch('/api/generate-workbook', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              passages: passageTexts, type, tab: activeTab, difficulty, academy_id: session.user.id, batchId,
-              // items: 지문별 "연도+시험명 번호" 라벨 — 여러 시험을 섞어 선택해도 CON
-              // 차감 내역에 각 지문이 어느 시험 것인지 정확히 남도록 함.
-              ...(activeTab === 'mock' ? { mockMeta: { items: sortedSelectedNumbers.map(k => { const p = parseMockKey(k); return `${mockExamLabel(p.year, p.institution)} ${p.num}번`; }) } } : {}),
-            }),
-          });
-          const json = await res.json() as { success?: boolean; results?: WorkbookResult[]; error?: string; required?: number; balance?: number };
-          if (!res.ok || !json.success) {
-            if (json.error === 'INSUFFICIENT_CON') {
-              throw new Error(`CON이 부족합니다. (필요: ${json.required}C, 보유: ${json.balance}C)`);
+          try {
+            const res = await fetch('/api/generate-workbook', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                passages: passageTexts, type, tab: activeTab, difficulty, academy_id: session.user.id, batchId,
+                // items: 지문별 "연도+시험명 번호" 라벨 — 여러 시험을 섞어 선택해도 CON
+                // 차감 내역에 각 지문이 어느 시험 것인지 정확히 남도록 함.
+                ...(activeTab === 'mock' ? { mockMeta: { items: sortedSelectedNumbers.map(k => { const p = parseMockKey(k); return `${mockExamLabel(p.year, p.institution)} ${p.num}번`; }) } } : {}),
+              }),
+            });
+            const json = await res.json() as { success?: boolean; results?: WorkbookResult[]; error?: string; required?: number; balance?: number };
+            if (!res.ok || !json.success) {
+              if (json.error === 'INSUFFICIENT_CON') {
+                throw new Error(`CON이 부족합니다. (필요: ${json.required}C, 보유: ${json.balance}C)`);
+              }
+              throw new Error(json.error || '생성 실패');
             }
-            throw new Error(json.error || '생성 실패');
+            resultSlots[ti] = { type, results: json.results ?? [] };
+            genProgress.complete();
+            setGenProgressItems(prev => prev.map((it, j) => j === ti ? { ...it, status: 'done' } : it));
+            setAllResults(resultSlots.filter((r): r is TypeResult => r !== null));
+          } catch (e) {
+            setGenProgressItems(prev => prev.map((it, j) => j === ti ? { ...it, status: 'error' } : it));
+            throw e;
           }
-          resultSlots[ti] = { type, results: json.results ?? [] };
-          genProgress.complete();
-          setAllResults(resultSlots.filter((r): r is TypeResult => r !== null));
         })
       );
       const firstFailed = settled.find(r => r.status === 'rejected');
@@ -4239,7 +4247,7 @@ export default function WorkbookPage() {
                   : `✨ ${typeCount}개 유형 생성하기 (${totalCost}C)`}
             </button>
             {generating && (
-              <ProgressBar percent={genProgress.percent} colorClassName="bg-slate-900" />
+              <GenerationProgressCard icon="📒" title="워크북을 생성하고 있습니다." percent={genProgress.percent} items={genProgressItems} />
             )}
           </div>
         )}
