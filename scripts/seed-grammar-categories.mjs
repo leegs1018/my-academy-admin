@@ -340,8 +340,16 @@ const QUESTION_TYPES = [
     output_schema: { type: 'object', required: ['sentence', 'error_part', 'corrected_part'], properties: {
       sentence: { type: 'string' }, error_part: { type: 'string' }, corrected_part: { type: 'string' },
     } },
-    common_generation_rules: ['error_part는 sentence 안에 실제로 포함된 문자열일 것', '오류는 목표 문법 개념과 직접 관련될 것'],
-    common_validation_rules: ['corrected_part로 교체하면 문법적으로 올바른 문장이 될 것'],
+    common_generation_rules: [
+      'error_part는 sentence 안에 실제로 포함된 문자열일 것', '오류는 목표 문법 개념과 직접 관련될 것',
+      '오류를 제외한 나머지 문장 부분은 자연스러운 표준 영어 표현으로 구성할 것. 오류를 만들기 위해 부자연스럽거나 어색한 문장을 구성하지 말 것.',
+      '특정 문법 구조로만 정답이 성립하도록 설계하는 경우, 그 구조가 문장 맥락이나 단서에서 분명히 드러나도록 구성할 것(학생에게 별도로 알려주지 않은 조건을 전제로 하지 말 것).',
+    ],
+    common_validation_rules: [
+      'corrected_part로 교체하면 문법적으로 올바른 문장이 될 것',
+      '지정된 문법 개념 이외의 다른 방법으로 고쳐도 문법적으로 올바른 문장이 될 수 있는지 확인하고, 그런 경우 문제의 정답이 모호해지지 않는지 판단할 것.',
+      '오류를 만들기 위해 지나치게 부자연스러운 문장이 되지 않았는지 확인할 것.',
+    ],
   },
   {
     code: 'form_change_short', name: '어형 변환', category: 'short', batch_size: 10,
@@ -366,6 +374,7 @@ const QUESTION_TYPES = [
     // 설명하는 장황한 "AI 내부 프롬프트형" 조건문을 금지하고, 표준 조건 표현을 우선한다.
     common_generation_rules: [
       'conditions는 학생에게 실제로 배부하는 시험지의 조건이다. 정답을 만드는 과정을 단계별로 설명하지 말고, 지켜야 할 핵심 조건만 간결하게 제시할 것.',
+      '국내 중·고등학교 내신 시험에서 일반적으로 사용하는 문법 용어를 우선 사용하고, 문법 구조를 풀어서 길게 설명하지 말 것.',
       '위에 제공된 문법 개념별 상세 규칙(정의, 핵심 구조, 출제 규칙 등)은 AI가 문제를 만들 때 참고하는 내부 기준이다. 그 문구를 conditions에 그대로 옮기거나 풀어쓰지 말 것.',
       '조건은 1~3개를 기본으로 하되, 출제 특성상 필요하면 4개 이상도 허용한다. 각 조건은 15~45자 내외로 간결하게 작성하고, 글자 수를 맞추려고 정답 판단에 필요한 정보를 생략하지 말 것.',
       '조건의 종결 표현은 "~할 것/~쓸 것/~사용할 것"으로 통일하고, 한 문항 안에서 "~하세요/~하시오" 등과 혼용하지 말 것.',
@@ -388,16 +397,23 @@ const QUESTION_TYPES = [
     code: 'conditional_writing_essay', name: '조건 영작', category: 'essay', batch_size: 5,
     // 발문은 서버가 고정 문구로 덮어쓴다. given_words를 필수로 요구해 "주어진 단어" 발문과
     // 실제 단어 목록이 어긋나는 일(단어 목록 없이 조건만 있는 경우)을 막는다.
+    // use_all_given_words/allow_word_form_change/allow_extra_words는 선택적 불리언 —
+    // "제시어를 모두 사용할 것" 같은 공통 조건을 AI가 매번 다른 문장으로 쓰지 않고, 서버가
+    // 이 값을 보고 고정된 표준 문구를 conditions에 덧붙인다(GPT 피드백 "구조화된 설정값
+    // 기반 표준 문구 출력" 기준). 값이 없거나 false면 아무 것도 덧붙이지 않는다.
     output_schema: { type: 'object', required: ['korean_sentence', 'conditions', 'given_words', 'model_answers'], properties: {
       korean_sentence: { type: 'string' }, conditions: { type: 'array', minItems: 1 }, given_words: { type: 'array', minItems: 1 }, model_answers: { type: 'array', minItems: 1 },
+      use_all_given_words: { type: 'boolean' }, allow_word_form_change: { type: 'boolean' }, allow_extra_words: { type: 'boolean' },
     } },
     common_generation_rules: [
       'conditions는 학생에게 실제로 배부하는 시험지의 조건이다. 정답을 만드는 과정을 단계별로 설명하지 말고, 반드시 지켜야 할 문법적 제약만 간결하게 제시할 것(예: "현재분사를 사용할 것").',
+      '국내 중·고등학교 내신 시험에서 일반적으로 사용하는 문법 용어를 우선 사용하고, 문법 구조를 풀어서 길게 설명하지 말 것.',
       '위에 제공된 문법 개념별 상세 규칙(정의, 핵심 구조, 출제 규칙 등)은 AI가 문제를 만들 때 참고하는 내부 기준이다. 그 문구를 conditions에 그대로 옮기거나 풀어쓰지 말 것.',
       '조건은 1~3개를 기본으로 하되, 출제 특성상 필요하면 4개 이상도 허용한다. 각 조건은 15~45자 내외로 간결하게 작성하고, 글자 수를 맞추려고 정답 판단에 필요한 정보를 생략하지 말 것.',
       '조건의 종결 표현은 "~할 것/~쓸 것/~사용할 것"으로 통일하고, 한 문항 안에서 "~하세요/~하시오" 등과 혼용하지 말 것.',
       'conditions에서 문장 성분이나 어순을 단계별로 설명하지 말 것. 예) 금지: "노래 실력의 변화는 sing을 수식하는 well의 불규칙 비교급을 and로 반복하여 나타낼 것." 권장: "「비교급 + and + 비교급」 구문을 사용할 것."',
-      '다음과 같은 간결한 표준 조건 표현을 우선 활용하되, 기계적으로 반복하지 말고 실제 출제 개념과 문항 특성에 맞게 적용할 것: "○○을 사용할 것", "○○ 구문을 사용할 것", "제시어를 모두 사용할 것", "필요시 제시어의 형태를 바꿀 것", "필요한 단어를 추가할 수 있음", "○○으로 시작할 것".',
+      '다음과 같은 간결한 표준 조건 표현을 우선 활용하되, 기계적으로 반복하지 말고 실제 출제 개념과 문항 특성에 맞게 적용할 것: "○○을 사용할 것", "○○ 구문을 사용할 것", "○○으로 시작할 것".',
+      '"제시어를 모두 사용할 것/필요시 제시어의 형태를 바꿀 것/필요한 단어를 추가할 수 있음"은 conditions에 직접 문장으로 쓰지 말고, 실제로 이 문항에 해당하는 것만 use_all_given_words/allow_word_form_change/allow_extra_words 불리언으로 표시할 것(해당 없으면 생략하거나 false).',
       'korean_sentence는 자연스러운 한국어 문장으로 작성하고, conditions에서 그 의미를 불필요하게 반복하지 말 것.',
       '난이도 하에서는 필요한 경우 기본 문법 형태나 시작 어구를 직접 제시할 수 있다. 난이도 중에서는 핵심 문법 조건만 제공하고 구체적인 어순·형태 변화는 학생이 판단하게 한다. 난이도 상에서는 평가 대상 문법 구문과 필수 표현 중심으로만 조건을 구성하고 세부 구성 방법은 알려주지 않는다. 단순히 조건 개수를 늘리거나 조건문을 길게 써서 난이도를 높이지 말 것.',
       'given_words는 영작에 실제로 사용해야 하는 단어·어구 목록을 빠짐없이 제시할 것(단어 목록 없이 조건만 제시하지 말 것)',
@@ -406,6 +422,7 @@ const QUESTION_TYPES = [
     common_validation_rules: [
       'model_answers가 conditions에 명시된 문법 형태를 모두 포함할 것', 'model_answers가 given_words를 모두 활용했을 것(형태 변형 허용)', '한국어 문장의 의미를 정확히 반영할 것',
       'conditions가 자연스럽고 간결한 학생용 시험 조건 문체로 작성되었는지 확인할 것. 정답 작성 과정을 단계별로 설명하거나, 동일한 조건이 중복되거나, 내부 출제 규칙 문구가 그대로 노출된 경우 불합격 처리할 것.',
+      '"제시어를 모두 사용할 것" 등 공통 조건에 해당하는 내용이 conditions에 자유 문장으로 중복 서술되어 있지 않은지 확인할 것(해당 불리언 값으로만 표시되어야 함).',
       '정답 판단에 필요한 필수 조건이 누락되지 않았는지, given_words와 conditions 사이에 충돌이 없는지 확인할 것.',
       '학생에게 공개된 conditions/given_words에 없는 내부 전용 기준만을 근거로 문법적으로 타당한 답안을 오답 처리하지 말 것.',
     ],

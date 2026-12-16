@@ -231,6 +231,37 @@ function warnConditionStyle(questionType: string, q: Record<string, unknown>): v
   }
 }
 
+// 어법 오류 수정 유형은 error_part가 항상 sentence의 부분 문자열이도록 로컬 검증에서
+// 보장되므로(validateShape), 실제로는 거의 항상 밑줄이 표시된다 — 그래도 과거 데이터 등
+// 예외를 대비해 조건부로 판단한다(GPT 피드백 "발문 개선" 기준).
+function resolveInstruction(questionType: string, q: Record<string, unknown>): string {
+  if (questionType === 'error_correction_short') {
+    const sentence = typeof q.sentence === 'string' ? q.sentence : '';
+    const errorPart = typeof q.error_part === 'string' ? q.error_part : '';
+    if (errorPart && sentence.includes(errorPart)) return '다음 문장의 밑줄 친 부분을 바르게 고치시오.';
+  }
+  return BASE_INSTRUCTION_BY_TYPE[questionType] ?? '';
+}
+
+// 제시어 전체 사용/형태 변형 허용/추가 단어 허용 같은 "공통 조건"은 AI가 매번 다르게 문장으로
+// 쓰게 두지 않고, AI가 판단한 불리언 값만 받아 서버가 고정된 표준 문구로 conditions에 덧붙인다
+// (GPT 피드백 "구조화된 설정값 기반 표준 문구 출력" 기준). 해당 없는 조건은 출력하지 않는다.
+const STANDARD_CONDITION_PHRASES: { key: string; phrase: string }[] = [
+  { key: 'use_all_given_words', phrase: '제시어를 모두 사용할 것.' },
+  { key: 'allow_word_form_change', phrase: '필요시 제시어의 형태를 바꿀 것.' },
+  { key: 'allow_extra_words', phrase: '필요한 단어를 추가할 수 있음.' },
+];
+function appendStandardConditions(questionType: string, q: Record<string, unknown>): Record<string, unknown> {
+  if (questionType !== 'conditional_writing_essay') return q;
+  const extra = STANDARD_CONDITION_PHRASES.filter(({ key }) => q[key] === true).map(({ key }) => key)
+    .map(key => STANDARD_CONDITION_PHRASES.find(p => p.key === key)!.phrase);
+  const { use_all_given_words, allow_word_form_change, allow_extra_words, ...rest } = q;
+  void use_all_given_words; void allow_word_form_change; void allow_extra_words;
+  if (extra.length === 0) return rest;
+  const baseConditions = Array.isArray(rest.conditions) ? (rest.conditions as string[]) : [];
+  return { ...rest, conditions: [...baseConditions, ...extra] };
+}
+
 interface ConceptRule {
   definition: string | null; target_forms: unknown; learning_objectives: unknown; concept_scope: unknown;
   generation_conditions: unknown; allowed_patterns: unknown; judgment_rules: unknown; forbidden_patterns: unknown;
@@ -630,13 +661,13 @@ export async function POST(request: NextRequest) {
           // instruction(발문)도 AI가 자유 작성한 문구 대신 유형별 고정 문구로 덮어써서
           // 문항마다 발문이 들쭉날쭉해지는 것을 막는다(GPT 피드백 기반 — 발문 표준화).
           resultsBySlotId[slot.questionId] = {
-            ...q,
+            ...appendStandardConditions(slot.questionType, q),
             question_id: slot.questionId,
             concept_id: slot.categoryId,
             question_type: slot.questionType,
             grade: body.grade,
             difficulty: body.difficulty,
-            instruction: BASE_INSTRUCTION_BY_TYPE[slot.questionType] ?? q.instruction,
+            instruction: resolveInstruction(slot.questionType, q),
           };
         });
         remaining = stillFailed;

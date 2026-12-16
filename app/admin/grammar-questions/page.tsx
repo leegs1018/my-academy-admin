@@ -124,7 +124,7 @@ const TYPE_INFO: Record<string, { label: string; description: string; defaultIns
   },
   error_correction_short: {
     label: '어법 오류 수정', description: '잘못된 문법 표현을 바르게 수정', icon: '🖊️',
-    defaultInstruction: '다음 문장에서 어법상 틀린 부분을 찾아 바르게 고치시오.',
+    defaultInstruction: '다음 문장의 밑줄 친 부분을 바르게 고치시오.',
     example: 'The woman talked to Tom right now is my teacher.\n정답: ____________________',
   },
   form_change_short: {
@@ -264,8 +264,11 @@ function escUnderlineMulti(sentence: string | undefined, parts: string[] | undef
   return result;
 }
 
+// word-break:keep-all — 발문(짧은 한 문장)이 거의 다 들어가고 마지막 한두 글자(주로 "~시오."
+// 같은 어미)만 다음 줄로 밀려나는 현상을 줄인다. 글자 단위가 아닌 어절 단위로만 줄바꿈해
+// 끝 단어 전체가 넘어가거나 그대로 한 줄에 남게 한다(GPT 피드백 "발문 개선" 기준).
 const instrP = (content: string) =>
-  `<p style="font-size:13px;font-weight:700;color:#1e293b;margin:0 0 6px;line-height:1.5;">${content}</p>`;
+  `<p style="font-size:13px;font-weight:700;color:#1e293b;margin:0 0 6px;line-height:1.5;word-break:keep-all;overflow-wrap:break-word;">${content}</p>`;
 const sentenceBox = (content: string) =>
   `<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:4px;padding:8px 10px;margin-bottom:7px;font-size:13px;line-height:1.65;color:#1e293b;">${content}</div>`;
 const answerBlank = (lines = 2) =>
@@ -279,15 +282,20 @@ function conditionGivenBox(conditions?: string[], givenWords?: string[]): string
   if (!conditions?.length && !givenWords?.length) return '';
   let inner = '';
   if (conditions?.length) {
-    inner += `<div style="font-weight:700;color:#334155;margin-bottom:2px;">[조건]</div>` +
+    // flex:1;min-width:0 — 조건문이 두 줄 이상으로 넘어갈 때 두 번째 줄이 번호가 아닌 본문
+    // 시작 위치에 맞춰 내어쓰기 되도록 한다(GPT 피드백 "PDF 가독성 개선" 기준).
+    inner += `<div style="font-weight:700;color:#3a3a3a;margin-bottom:2px;">[조건]</div>` +
       conditions.map((c, i) =>
-        `<div style="display:flex;gap:4px;">${CIRCLE_NUMS[i] ? `<span>${CIRCLE_NUMS[i]}</span>` : `<span>${i + 1}.</span>`}<span>${esc(c)}</span></div>`
+        `<div style="display:flex;gap:4px;">` +
+          `<span style="flex-shrink:0;">${CIRCLE_NUMS[i] ?? `${i + 1}.`}</span>` +
+          `<span style="flex:1;min-width:0;">${esc(c)}</span>` +
+        `</div>`
       ).join('');
   }
   if (givenWords?.length) {
-    inner += `<div style="font-weight:700;color:#334155;margin:${conditions?.length ? '6px' : '0'} 0 2px;">[제시어]</div><div>${esc(givenWords.join(' / '))}</div>`;
+    inner += `<div style="font-weight:700;color:#3a3a3a;margin:${conditions?.length ? '6px' : '0'} 0 2px;">[제시어]</div><div>${esc(givenWords.join(' / '))}</div>`;
   }
-  return `<div style="border:1px solid #cbd5e1;border-radius:4px;padding:7px 10px;margin-bottom:7px;font-size:11px;color:#475569;line-height:1.55;">${inner}</div>`;
+  return `<div style="border:1px solid #cbd5e1;border-radius:4px;padding:7px 10px;margin-bottom:7px;font-size:11px;color:#3a3a3a;line-height:1.55;">${inner}</div>`;
 }
 
 function buildQuestionHtml(q: GrammarQuestion, num: number): string {
@@ -306,7 +314,7 @@ function buildQuestionHtml(q: GrammarQuestion, num: number): string {
       break;
     case 'form_change_short':
       html += sentenceBox(`${esc(q.sentence)}`);
-      html += `<div style="font-size:11px;color:#475569;margin-bottom:4px;">제시어: <b>${esc(q.given_word)}</b></div>`;
+      html += `<div style="font-size:11px;color:#3a3a3a;margin-bottom:4px;">제시어: <b>${esc(q.given_word)}</b></div>`;
       html += answerBlank(1);
       break;
     case 'sentence_transform_essay':
