@@ -10,6 +10,7 @@ import {
   InvalidQuestionCountError,
 } from '@/lib/grammarAllocation';
 import { isGrammarFeatureAllowed } from '@/lib/grammarAccess';
+import { BASE_INSTRUCTION_BY_TYPE } from '@/lib/grammarQuestionTypes';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -86,6 +87,9 @@ const GRAMMAR_COMMON_RULES = `[전체 문법 공통 출제 원칙]
 - 해당 문법 개념에서 실제로 발생할 수 있는 학습 오류를 활용한다.
 - 철자 오류, 무관한 어휘 오류 및 지나치게 부자연스러운 표현을 주요 오답으로 사용하지 않는다.
 - 선택지의 길이, 형태 및 표현 방식이 정답을 추측하는 단서가 되지 않도록 한다.
+- 한 문항 안에서 동일한 문법 오류 패턴을 과도하게 반복하지 않는다(예: 5개 선택지 중 다수가 모두 "형용사 자리에 부사를 씀" 같은 동일한 오류 유형이면, 학생이 개념을 몰라도 패턴만으로 정답을 추측할 수 있다).
+- 난이도 중·상에서는 가능한 경우 서로 다른 문법적 판단 요소(형태, 문장 성분, 어순, 수식 관계, 의미 관계, 적용 조건 등)를 선택된 문법 개념의 범위 안에서 다양하게 활용해 오답을 구성한다.
+- 선택된 문법 개념의 특성상 오류 유형이 제한적인 경우에는 이 다양성 규칙의 예외를 허용하되, 그 경우에도 출제 개념과 무관한 오류를 추가하지 않는다.
 7. 난이도 적용
 - 난이도가 높아지더라도 지정된 문법 개념의 범위를 벗어나지 않는다.
 - 기초 문법 개념을 난이도 상으로 출제할 경우 정교한 적용과 유사 표현의 구별 능력을 평가한다.
@@ -192,12 +196,14 @@ function validateShape(questionType: string, q: Record<string, unknown>): string
       return null;
     case 'sentence_transform_essay':
       if (!isNonEmptyStr(q.original_sentence)) return 'original_sentence 누락';
-      if (!isNonEmptyStr(q.instruction)) return 'instruction 누락';
+      if (!isStrArr(q.conditions, 1)) return 'conditions 누락';
       if (!isStrArr(q.model_answers, 1)) return 'model_answers 누락';
+      if (Array.isArray(q.target_phrases) && !(q.target_phrases as string[]).every(p => (q.original_sentence as string).includes(p))) return 'target_phrases가 original_sentence 안에 없음';
       return null;
     case 'conditional_writing_essay':
       if (!isNonEmptyStr(q.korean_sentence)) return 'korean_sentence 누락';
       if (!isStrArr(q.conditions, 1)) return 'conditions 누락';
+      if (!isStrArr(q.given_words, 1)) return 'given_words 누락';
       if (!isStrArr(q.model_answers, 1)) return 'model_answers 누락';
       return null;
     default:
@@ -343,7 +349,8 @@ ${conceptBlocks}
 ${assignmentList}
 
 아래 ${batchSlots.length}개 문항을 요청 순서 그대로 생성하세요. 각 문항은 위 "출력 JSON 스키마"의 필드를 모두 포함해야 합니다.
-instruction(문제 지시문), explanation(해설), grammar_point(출제 포인트)도 함께 작성하세요.
+문항의 기본 발문(지시문)은 서버가 고정 문구로 표시하므로 instruction 필드는 작성하지 마세요. 세부 조건은 반드시 conditions/given_words 같은 구조화된 필드로만 전달하고, 발문에 풀어서 쓰지 마세요.
+explanation(해설), grammar_point(출제 포인트)는 모든 문항에 함께 작성하세요.
 반드시 JSON 배열 하나로만 응답하세요. 배열 길이는 정확히 ${batchSlots.length}개여야 하고, 순서는 요청한 문항 순서와 같아야 합니다.`;
 }
 
@@ -598,6 +605,8 @@ export async function POST(request: NextRequest) {
           const shapeError = validateShape(type, q);
           if (shapeError) { stillFailed.push(slot); return; }
           // AI가 보낸 메타데이터는 신뢰하지 않고 서버가 확정한 plan 값으로 덮어쓴다.
+          // instruction(발문)도 AI가 자유 작성한 문구 대신 유형별 고정 문구로 덮어써서
+          // 문항마다 발문이 들쭉날쭉해지는 것을 막는다(GPT 피드백 기반 — 발문 표준화).
           resultsBySlotId[slot.questionId] = {
             ...q,
             question_id: slot.questionId,
@@ -605,6 +614,7 @@ export async function POST(request: NextRequest) {
             question_type: slot.questionType,
             grade: body.grade,
             difficulty: body.difficulty,
+            instruction: BASE_INSTRUCTION_BY_TYPE[slot.questionType] ?? q.instruction,
           };
         });
         remaining = stillFailed;

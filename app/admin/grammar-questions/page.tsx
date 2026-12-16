@@ -61,6 +61,7 @@ interface GrammarQuestion {
   korean_sentence?: string;
   conditions?: string[];
   given_words?: string[];
+  target_phrases?: string[];
 }
 
 interface HistoryItem {
@@ -235,6 +236,23 @@ function escMultiMark(sentence: string | undefined, markedParts: string[] | unde
   return result;
 }
 
+// 문장 전환(sentence_transform_essay) 전용 — 번호 없이, 전환 대상 어구(들)만 순서대로 밑줄 처리.
+// 어구가 원문 안에 없으면(복합적인 절 재구성 등) 해당 어구는 조용히 건너뛴다.
+function escUnderlineMulti(sentence: string | undefined, parts: string[] | undefined): string {
+  const s = sentence ?? '';
+  if (!parts?.length) return esc(s);
+  let result = '', cursor = 0;
+  for (const part of parts) {
+    const idx = s.indexOf(part, cursor);
+    if (idx === -1) continue;
+    result += esc(s.slice(cursor, idx));
+    result += `<span style="text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px;font-weight:700;">${esc(part)}</span>`;
+    cursor = idx + part.length;
+  }
+  result += esc(s.slice(cursor));
+  return result;
+}
+
 const instrP = (content: string) =>
   `<p style="font-size:13px;font-weight:700;color:#1e293b;margin:0 0 6px;line-height:1.5;">${content}</p>`;
 const sentenceBox = (content: string) =>
@@ -264,7 +282,10 @@ function buildQuestionHtml(q: GrammarQuestion, num: number): string {
       html += answerBlank(1);
       break;
     case 'sentence_transform_essay':
-      html += sentenceBox(esc(q.original_sentence));
+      html += sentenceBox(escUnderlineMulti(q.original_sentence, q.target_phrases));
+      if (q.conditions?.length) {
+        html += `<div style="font-size:11px;color:#475569;margin-bottom:4px;">${q.conditions.map((c, i) => `조건${i + 1}: ${esc(c)}`).join('<br/>')}</div>`;
+      }
       html += answerBlank(2);
       break;
     case 'conditional_writing_essay':
@@ -968,7 +989,11 @@ export default function GrammarQuestionsPage() {
                       </div>
                       <p className="text-sm font-bold text-slate-800 mb-2">{i + 1}. {q.instruction || info?.defaultInstruction}</p>
                       {q.sentence && <p className="text-sm bg-slate-50 rounded-lg p-2 mb-2">{q.sentence}</p>}
-                      {q.original_sentence && <p className="text-sm bg-slate-50 rounded-lg p-2 mb-2">{q.original_sentence}</p>}
+                      {q.original_sentence && (
+                        q.target_phrases?.length
+                          ? <p className="text-sm bg-slate-50 rounded-lg p-2 mb-2" dangerouslySetInnerHTML={{ __html: escUnderlineMulti(q.original_sentence, q.target_phrases) }} />
+                          : <p className="text-sm bg-slate-50 rounded-lg p-2 mb-2">{q.original_sentence}</p>
+                      )}
                       {q.korean_sentence && <p className="text-sm bg-slate-50 rounded-lg p-2 mb-2">{q.korean_sentence}</p>}
                       {(q.conditions?.length || q.given_words?.length) ? (
                         <div className="text-xs text-slate-500 space-y-0.5 mb-2">

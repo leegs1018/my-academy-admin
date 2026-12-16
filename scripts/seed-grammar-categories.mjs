@@ -353,19 +353,33 @@ const QUESTION_TYPES = [
   },
   {
     code: 'sentence_transform_essay', name: '문장 전환', category: 'essay', batch_size: 5,
-    output_schema: { type: 'object', required: ['original_sentence', 'instruction', 'model_answers'], properties: {
-      original_sentence: { type: 'string' }, instruction: { type: 'string' }, model_answers: { type: 'array', minItems: 1 },
+    // 발문(instruction)은 서버가 고정 문구로 덮어쓰므로 AI에게 요청하지 않는다 — 세부 지시는
+    // conditions(배열)에, 밑줄 표시가 필요한 부분은 target_phrases(원문 그대로의 부분 문자열
+    // 배열, 해당 없으면 생략 가능)에 담는다.
+    output_schema: { type: 'object', required: ['original_sentence', 'conditions', 'model_answers'], properties: {
+      original_sentence: { type: 'string' }, conditions: { type: 'array', minItems: 1 },
+      target_phrases: { type: 'array' }, model_answers: { type: 'array', minItems: 1 },
     } },
-    common_generation_rules: ['instruction은 어떤 문법 형태로 전환해야 하는지 명확히 지시할 것', 'model_answers는 원문과 의미가 보존된 전환 결과일 것'],
-    common_validation_rules: ['model_answers가 목표 문법 형태를 정확히 반영할 것', '원문과 의미가 달라지지 않을 것'],
+    common_generation_rules: [
+      'conditions는 어떤 문법 형태로, 어느 부분을 전환해야 하는지 구체적으로 명시할 것(발문에 길게 풀어쓰지 말고 조건 항목으로 분리할 것)',
+      'target_phrases는 전환 대상이 원문 안의 특정 어구(들)로 명확히 식별되는 경우에만, 그 어구를 원문에 있는 그대로 포함할 것(복합적인 절 재구성 등 특정 어구로 지목하기 어려운 경우 생략 가능)',
+      'model_answers는 원문과 의미가 보존된 전환 결과일 것',
+    ],
+    common_validation_rules: ['model_answers가 목표 문법 형태를 정확히 반영할 것', '원문과 의미가 달라지지 않을 것', 'target_phrases를 포함한 경우 원문에 실제로 존재하는 부분 문자열일 것'],
   },
   {
     code: 'conditional_writing_essay', name: '조건 영작', category: 'essay', batch_size: 5,
-    output_schema: { type: 'object', required: ['korean_sentence', 'conditions', 'model_answers'], properties: {
-      korean_sentence: { type: 'string' }, conditions: { type: 'array', minItems: 1 }, given_words: { type: 'array' }, model_answers: { type: 'array', minItems: 1 },
+    // 발문은 서버가 고정 문구로 덮어쓴다. given_words를 필수로 요구해 "주어진 단어" 발문과
+    // 실제 단어 목록이 어긋나는 일(단어 목록 없이 조건만 있는 경우)을 막는다.
+    output_schema: { type: 'object', required: ['korean_sentence', 'conditions', 'given_words', 'model_answers'], properties: {
+      korean_sentence: { type: 'string' }, conditions: { type: 'array', minItems: 1 }, given_words: { type: 'array', minItems: 1 }, model_answers: { type: 'array', minItems: 1 },
     } },
-    common_generation_rules: ['conditions는 반드시 지켜야 하는 문법적 제약(예: "현재분사를 사용할 것")을 명시할 것', 'model_answers는 모든 conditions를 만족하는 영작 정답(들)일 것'],
-    common_validation_rules: ['model_answers가 conditions에 명시된 문법 형태를 모두 포함할 것', '한국어 문장의 의미를 정확히 반영할 것'],
+    common_generation_rules: [
+      'conditions는 반드시 지켜야 하는 문법적 제약(예: "현재분사를 사용할 것")을 명시할 것',
+      'given_words는 영작에 실제로 사용해야 하는 단어·어구 목록을 빠짐없이 제시할 것(단어 목록 없이 조건만 제시하지 말 것)',
+      'model_answers는 모든 conditions를 만족하고 given_words를 모두 활용한(필요시 형태 변형) 영작 정답(들)일 것',
+    ],
+    common_validation_rules: ['model_answers가 conditions에 명시된 문법 형태를 모두 포함할 것', 'model_answers가 given_words를 모두 활용했을 것(형태 변형 허용)', '한국어 문장의 의미를 정확히 반영할 것'],
   },
 ];
 
