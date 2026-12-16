@@ -216,6 +216,21 @@ function validateShape(questionType: string, q: Record<string, unknown>): string
   }
 }
 
+// 서술형 조건문의 길이·개수는 생성 실패(재시도) 사유가 아니라 운영 모니터링용 경고일 뿐이므로
+// 로컬 구조 검증과 분리해 경고 수준으로만 기록한다(GPT 피드백 "서술형 출제 조건 개선" 기준).
+function warnConditionStyle(questionType: string, q: Record<string, unknown>): void {
+  if (questionType !== 'sentence_transform_essay' && questionType !== 'conditional_writing_essay') return;
+  const conditions = Array.isArray(q.conditions) ? (q.conditions as string[]) : [];
+  if (conditions.length === 0) return;
+  if (conditions.length > 6) {
+    console.warn(`[grammar/generate] 조건문 개수가 많음(${conditions.length}개): ${JSON.stringify(conditions)}`);
+  }
+  const outOfRange = conditions.filter(c => c.length < 8 || c.length > 60);
+  if (outOfRange.length > 0) {
+    console.warn(`[grammar/generate] 조건문 길이가 권장 범위(15~45자)를 크게 벗어남: ${JSON.stringify(outOfRange)}`);
+  }
+}
+
 interface ConceptRule {
   definition: string | null; target_forms: unknown; learning_objectives: unknown; concept_scope: unknown;
   generation_conditions: unknown; allowed_patterns: unknown; judgment_rules: unknown; forbidden_patterns: unknown;
@@ -610,6 +625,7 @@ export async function POST(request: NextRequest) {
           if (!q || typeof q !== 'object') { stillFailed.push(slot); return; }
           const shapeError = validateShape(type, q);
           if (shapeError) { stillFailed.push(slot); return; }
+          warnConditionStyle(type, q);
           // AI가 보낸 메타데이터는 신뢰하지 않고 서버가 확정한 plan 값으로 덮어쓴다.
           // instruction(발문)도 AI가 자유 작성한 문구 대신 유형별 고정 문구로 덮어써서
           // 문항마다 발문이 들쭉날쭉해지는 것을 막는다(GPT 피드백 기반 — 발문 표준화).

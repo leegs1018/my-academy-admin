@@ -129,18 +129,18 @@ const TYPE_INFO: Record<string, { label: string; description: string; defaultIns
   },
   form_change_short: {
     label: '어형 변환', description: '제시어를 알맞은 형태로 변환', icon: '🔄',
-    defaultInstruction: '다음 괄호 안의 단어를 어법에 맞게 바꾸시오.',
-    example: 'The boy ________ (read) a book over there is Mike.',
+    defaultInstruction: '다음 문장에서 제시어를 어법에 맞게 바꾸어 쓰시오.',
+    example: 'The boy ________ a book over there is Mike.\n제시어: read',
   },
   sentence_transform_essay: {
     label: '문장 전환', description: '의미를 유지하며 문장 구조 변환', icon: '📝',
-    defaultInstruction: '다음 문장을 주어진 조건에 맞게 바꿔 쓰시오.',
-    example: 'The boy who is running in the park is my brother.\n→ The boy ____________________ is my brother.',
+    defaultInstruction: '다음 문장을 주어진 조건에 맞게 바꾸어 쓰시오.',
+    example: 'The boy who is running in the park is my brother.\n→ The boy ____________________ is my brother.\n조건: 현재분사를 사용할 것',
   },
   conditional_writing_essay: {
     label: '조건 영작', description: '주어진 문법 조건에 맞게 영작', icon: '🖋️',
-    defaultInstruction: '다음 우리말 뜻에 맞게 조건에 유의하여 영작하시오.',
-    example: '공원에서 달리고 있는 소년은 내 남동생이다.\n(조건: 현재분사를 사용하여 영작할 것)',
+    defaultInstruction: '다음 우리말을 주어진 조건에 맞게 영작하시오.',
+    example: '공원에서 달리고 있는 소년은 내 남동생이다.\n조건: 현재분사를 사용할 것',
   },
 };
 const TYPE_GROUP_LABELS: Record<string, string> = { choice: '객관식', short: '주관식', essay: '서술형' };
@@ -273,6 +273,23 @@ const answerBlank = (lines = 2) =>
     `<div style="border-bottom:1px solid #94a3b8;height:18px;margin-bottom:4px;"></div>`
   ).join('');
 
+// 서술형(문장 전환/조건 영작) 전용 — 조건1/조건2/조건3을 따로 나열하지 않고 하나의 [조건]
+// 영역으로 통합, ①②③으로 구분한다. 제시어는 별도의 [제시어] 영역에 슬래시로 구분해 표시.
+function conditionGivenBox(conditions?: string[], givenWords?: string[]): string {
+  if (!conditions?.length && !givenWords?.length) return '';
+  let inner = '';
+  if (conditions?.length) {
+    inner += `<div style="font-weight:700;color:#334155;margin-bottom:2px;">[조건]</div>` +
+      conditions.map((c, i) =>
+        `<div style="display:flex;gap:4px;">${CIRCLE_NUMS[i] ? `<span>${CIRCLE_NUMS[i]}</span>` : `<span>${i + 1}.</span>`}<span>${esc(c)}</span></div>`
+      ).join('');
+  }
+  if (givenWords?.length) {
+    inner += `<div style="font-weight:700;color:#334155;margin:${conditions?.length ? '6px' : '0'} 0 2px;">[제시어]</div><div>${esc(givenWords.join(' / '))}</div>`;
+  }
+  return `<div style="border:1px solid #cbd5e1;border-radius:4px;padding:7px 10px;margin-bottom:7px;font-size:11px;color:#475569;line-height:1.55;">${inner}</div>`;
+}
+
 function buildQuestionHtml(q: GrammarQuestion, num: number): string {
   const info = TYPE_INFO[q.question_type];
   const instruction = q.instruction || info?.defaultInstruction || '';
@@ -294,19 +311,12 @@ function buildQuestionHtml(q: GrammarQuestion, num: number): string {
       break;
     case 'sentence_transform_essay':
       html += sentenceBox(escUnderlineMulti(q.original_sentence, q.target_phrases));
-      if (q.conditions?.length) {
-        html += `<div style="font-size:11px;color:#475569;margin-bottom:4px;">${q.conditions.map((c, i) => `조건${i + 1}: ${esc(c)}`).join('<br/>')}</div>`;
-      }
+      html += conditionGivenBox(q.conditions, undefined);
       html += answerBlank(2);
       break;
     case 'conditional_writing_essay':
       html += sentenceBox(esc(q.korean_sentence));
-      if (q.conditions?.length) {
-        html += `<div style="font-size:11px;color:#475569;margin-bottom:4px;">${q.conditions.map((c, i) => `조건${i + 1}: ${esc(c)}`).join('<br/>')}</div>`;
-      }
-      if (q.given_words?.length) {
-        html += `<div style="font-size:11px;color:#475569;margin-bottom:4px;">제시어: ${esc(q.given_words.join(', '))}</div>`;
-      }
+      html += conditionGivenBox(q.conditions, q.given_words);
       html += answerBlank(2);
       break;
     case 'count_correct_choice':
@@ -1230,10 +1240,7 @@ export default function GrammarQuestionsPage() {
                       )}
                       {q.korean_sentence && <p className="text-sm bg-slate-50 rounded-lg p-2 mb-2">{q.korean_sentence}</p>}
                       {(q.conditions?.length || q.given_words?.length) ? (
-                        <div className="text-xs text-slate-500 space-y-0.5 mb-2">
-                          {q.conditions?.map((c, j) => <div key={j}>조건{j + 1}: {c}</div>)}
-                          {q.given_words?.length ? <div>제시어: {q.given_words.join(', ')}</div> : null}
-                        </div>
+                        <div className="mb-2" dangerouslySetInnerHTML={{ __html: conditionGivenBox(q.conditions, q.given_words) }} />
                       ) : null}
                       {q.statements && (
                         <ul className="text-sm space-y-1 mb-2">

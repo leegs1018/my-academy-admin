@@ -11,7 +11,7 @@ export const BASE_INSTRUCTION_BY_TYPE: Record<string, string> = {
   underline_usage_choice: '다음 밑줄 친 부분의 쓰임이 나머지 넷과 다른 것을 고르시오.',
   wrong_part_choice: '다음 밑줄 친 부분 중 어법상 틀린 것을 고르시오.',
   error_correction_short: '다음 문장에서 어법상 틀린 부분을 찾아 바르게 고치시오.',
-  form_change_short: '다음 괄호 안의 단어를 어법에 맞게 바꾸시오.',
+  form_change_short: '다음 문장에서 제시어를 어법에 맞게 바꾸어 쓰시오.',
   sentence_transform_essay: '다음 문장을 주어진 조건에 맞게 바꾸어 쓰시오.',
-  conditional_writing_essay: '다음 우리말 뜻에 맞게 조건에 유의하여 영작하시오.',
+  conditional_writing_essay: '다음 우리말을 주어진 조건에 맞게 영작하시오.',
 };
