@@ -559,12 +559,13 @@ export async function POST(request: NextRequest) {
 
   const resultsBySlotId: Record<string, Record<string, unknown> | null> = {};
 
-  const reportProgress = async (generatedDelta: number, failedDelta: number) => {
+  const reportProgress = async (generatedDelta: number, failedDelta: number, questionType?: string) => {
     if (generatedDelta === 0 && failedDelta === 0) return;
     await db.rpc('increment_grammar_job_progress', {
       p_job_id: job.id,
       p_generated_delta: generatedDelta,
       p_failed_delta: failedDelta,
+      p_question_type: questionType ?? null,
     });
   };
 
@@ -633,7 +634,7 @@ export async function POST(request: NextRequest) {
     if (reportAsNewProgress) {
       const failedCount = remaining.length;
       const generatedCount = batchSlots.length - failedCount;
-      await reportProgress(generatedCount, failedCount);
+      await reportProgress(generatedCount, failedCount, type);
     }
   };
 
@@ -720,7 +721,7 @@ ${validationAssignmentList}
             // 이 슬롯은 1단계에서 이미 generated_count에 집계됐으므로, 재생성이 끝까지
             // 실패해 null로 떨어진 경우에만 generated→failed로 보정한다.
             await runBatch([slot], false);
-            if (!resultsBySlotId[slot.questionId]) await reportProgress(-1, 1);
+            if (!resultsBySlotId[slot.questionId]) await reportProgress(-1, 1, type);
           }
         }
       }

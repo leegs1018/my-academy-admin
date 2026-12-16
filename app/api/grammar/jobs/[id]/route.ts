@@ -21,7 +21,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { id } = await params;
   const { data: job, error } = await db
     .from('grammar_generation_jobs')
-    .select('id, academy_id, status, requested_count, generated_count, failed_count, result_summary, error_message')
+    .select('id, academy_id, status, requested_count, generated_count, failed_count, progress_by_type, result_summary, error_message')
     .eq('id', id)
     .single();
 
@@ -33,6 +33,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     requestedCount: job.requested_count,
     generatedCount: job.generated_count,
     failedCount: job.failed_count,
+    progressByType: job.progress_by_type ?? {},
     resultSummary: job.result_summary,
     errorMessage: job.error_message,
   });

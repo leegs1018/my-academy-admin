@@ -6,7 +6,7 @@ import { supabase } from '@/lib/supabase';
 import { generateId } from '@/lib/uuid';
 import { notifyConBalanceChanged, CON_BALANCE_CHANGED_EVENT } from '@/lib/conBalance';
 import ConInsufficientModal from '@/components/ConInsufficientModal';
-import ProgressBar from '@/components/ProgressBar';
+import GenerationProgressCard from '@/components/GenerationProgressCard';
 import {
   allocateGrammarQuestions,
   NoSupportedCombinationError,
@@ -518,6 +518,7 @@ export default function GrammarQuestionsPage() {
 
   const [generating, setGenerating] = useState(false);
   const [progressPercent, setProgressPercent] = useState(0);
+  const [typeProgress, setTypeProgress] = useState<{ code: string; label: string; requested: number; generated: number }[]>([]);
   const [currentJobId, setCurrentJobId] = useState<string | null>(null);
   const [resultQuestions, setResultQuestions] = useState<GrammarQuestion[]>([]);
   const [resultSummary, setResultSummary] = useState<{ generatedCount: number; failedCount: number; refundAmount: number; coverageNote: string | null } | null>(null);
@@ -917,13 +918,18 @@ export default function GrammarQuestionsPage() {
     setGenerating(true);
     setProgressPercent(0);
     setCurrentJobId(requestId);
+    setTypeProgress(typeBreakdown.map(t => ({ code: t.code, label: t.label, requested: t.count, generated: 0 })));
 
     pollTimerRef.current = setInterval(async () => {
       try {
         const res = await fetch(`/api/grammar/jobs/${requestId}`, { headers: { Authorization: `Bearer ${session.access_token}` } });
         if (!res.ok) return;
-        const json = await res.json() as { requestedCount?: number; generatedCount?: number };
+        const json = await res.json() as { requestedCount?: number; generatedCount?: number; progressByType?: Record<string, number> };
         if (json.requestedCount) setProgressPercent(Math.min(99, Math.round(((json.generatedCount ?? 0) / json.requestedCount) * 100)));
+        if (json.progressByType) {
+          const pbt = json.progressByType;
+          setTypeProgress(prev => prev.map(tp => ({ ...tp, generated: Math.max(0, Math.min(tp.requested, pbt[tp.code] ?? tp.generated)) })));
+        }
       } catch { /* 폴링 실패는 무시하고 다음 틱에 재시도 */ }
     }, 1500);
 
@@ -966,7 +972,7 @@ export default function GrammarQuestionsPage() {
       setGenerating(false);
       if (pollTimerRef.current) { clearInterval(pollTimerRef.current); pollTimerRef.current = null; }
     }
-  }, [allocationPreview, questionCount, conceptOrder, grade, difficulty, selectedTypes, conBalance, fetchConBalance, selectedLeafIds, autoSaveGrammarHistory]);
+  }, [allocationPreview, questionCount, conceptOrder, grade, difficulty, selectedTypes, conBalance, fetchConBalance, selectedLeafIds, autoSaveGrammarHistory, typeBreakdown]);
 
   const handleDownloadPdf = useCallback(async (kind: 'question' | 'answer') => {
     if (resultQuestions.length === 0) return;
@@ -1840,7 +1846,17 @@ export default function GrammarQuestionsPage() {
                 </div>
               )}
 
-              {generating && <ProgressBar percent={progressPercent} label="문제 생성 중..." spinning />}
+              {generating && (
+                <GenerationProgressCard
+                  icon="🔤" title="문법 문제를 생성하고 있습니다." subtitle="문항을 생성하고 검증하고 있습니다."
+                  percent={progressPercent}
+                  items={typeProgress.map(tp => ({
+                    label: tp.label,
+                    status: tp.generated >= tp.requested ? 'done' : 'active',
+                    rightText: `${tp.generated}/${tp.requested}`,
+                  }))}
+                />
+              )}
             </div>
           )}
 
