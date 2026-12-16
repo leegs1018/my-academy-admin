@@ -43,7 +43,7 @@ export default function GenerationProgressCard({ icon = '📄', title, subtitle,
       </div>
 
       {items.length > 0 && (
-        <div className="space-y-2 pt-1 border-t border-slate-700/70 max-h-40 overflow-y-auto">
+        <div className="space-y-2 pt-1 border-t border-slate-700/70">
           {items.map((item, i) => (
             <div key={i} className="flex items-center justify-between gap-2 text-xs font-bold pt-2 first:pt-2">
               <span className="flex items-center gap-2 min-w-0">
