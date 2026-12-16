@@ -100,7 +100,7 @@ const AI_QUESTION_TYPE_LABELS: Record<string, string> = {
   flow: '흐름', sentence_order: '순서 배열', sentence_insertion: '문장 삽입',
   passage_transform: '지문 변형 (선택 시 추가)',
 };
-const getQuestionTypeLabel = (k: string) => AI_QUESTION_TYPE_LABELS[k] ?? k;
+const getQuestionTypeLabel = (k: string) => AI_QUESTION_TYPE_LABELS[k] ?? GRAMMAR_TYPE_LABELS[k] ?? k;
 
 // generate-exam-questions/route.ts의 kiceDiscriminationGuide(평가원형 선지 설계 지침)가
 // 실제로 주입된 유형 — 의미·논리 판단으로 정답을 고르는 유형에만 적용돼 있다.
@@ -137,6 +137,7 @@ const toUsageKey = (featureKey: string): string | null => {
   if (featureKey.startsWith('wb_mock_'))   return `workbook_mock:${featureKey.slice('wb_mock_'.length)}`;
   if (featureKey.startsWith('mock_ai_type_')) return `exam_question:${featureKey.slice('mock_ai_type_'.length)}`;
   if (featureKey.startsWith('ai_type_'))       return `exam_question:${featureKey.slice('ai_type_'.length)}`;
+  if (featureKey.startsWith('grammar_type_'))  return `grammar_question:${featureKey.slice('grammar_type_'.length)}`;
   return null;
 };
 
