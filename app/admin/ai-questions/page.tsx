@@ -8,7 +8,7 @@ import { useProgressSimulator } from '@/lib/useProgressSimulator';
 import { trackEvent } from '@/lib/trackEvent';
 import { notifyConBalanceChanged, CON_BALANCE_CHANGED_EVENT } from '@/lib/conBalance';
 import ConInsufficientModal from '@/components/ConInsufficientModal';
-import ProgressBar from '@/components/ProgressBar';
+import GenerationProgressCard, { type ProgressCardItem } from '@/components/GenerationProgressCard';
 import {
   DndContext, closestCenter, PointerSensor, useSensor, useSensors,
 } from '@dnd-kit/core';
@@ -913,6 +913,7 @@ function AiQuestionsContent() {
   const [loading, setLoading] = useState(false);
   const [loadingMsg, setLoadingMsg] = useState('');
   const genProgress = useProgressSimulator(20);
+  const [genProgressItems, setGenProgressItems] = useState<ProgressCardItem[]>([]);
   const [questions, setQuestions] = useState<ExamQuestion[] | null>(null);
   const [originalPassageText, setOriginalPassageText] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -945,6 +946,7 @@ function AiQuestionsContent() {
   const [mockGenerating, setMockGenerating] = useState(false);
   const [mockProgress, setMockProgress] = useState('');
   const mockGenProgress = useProgressSimulator(20);
+  const [mockGenProgressItems, setMockGenProgressItems] = useState<ProgressCardItem[]>([]);
   const [mockRevealedAnswers, setMockRevealedAnswers] = useState<Set<number>>(new Set());
   const [mockPdfLayout, setMockPdfLayout] = useState<'passage' | 'type' | 'random'>('passage');
   const [mockPdfSortedQuestions, setMockPdfSortedQuestions] = useState<ExamQuestion[]>([]);
@@ -1550,6 +1552,7 @@ function AiQuestionsContent() {
     let completedCount = 0;
     setMockProgress(`0/${validKeys.length}개 지문 생성 중...`);
     mockGenProgress.start(validKeys.length);
+    setMockGenProgressItems(validKeys.map(key => ({ label: `${parseMockKey(key).num}번 지문`, status: 'active' as const })));
     const questionSlots = new Array<ExamQuestion[]>(validKeys.length).fill([]);
     const shortfallMsgs: string[] = [];
     const draftIds: string[] = [];
@@ -1557,26 +1560,32 @@ function AiQuestionsContent() {
       validKeys.map(async (key, i) => {
         const text = mockPassageMap[key];
         const { year, grade, institution, num } = parseMockKey(key);
-        const res = await fetch('/api/generate-exam-questions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mockSession.access_token}` },
-          body: JSON.stringify({ text, typeConfigs: validConfigs.map(c => ({ type: c.type, difficulty: c.difficulty, count: c.count })), feature_key: 'mock_exam_question_per_type', mockMeta: { year, grade, institution, numbers: [num] }, academy_id: mockSession.user.id, transformPassage: mockTransformPassage }),
-        });
-        const json = await res.json() as { questions?: ExamQuestion[]; error?: string; required?: number; balance?: number; shortfalls?: { type: string; label: string; requested: number; generated: number }[]; draftId?: string | null; usedText?: string };
-        if (json.error === 'INSUFFICIENT_CON') { setConModal({ required: json.required ?? 0, balance: json.balance ?? 0 }); throw new Error('INSUFFICIENT_CON'); }
-        if (!res.ok) throw new Error(json.error || '생성 실패');
-        // 변형 지문을 선택했다면 서버가 돌려준 usedText(변형된 지문)를 미리보기/PDF에 사용한다.
-        const shownText = json.usedText || text;
-        questionSlots[i] = (json.questions ?? []).map(q => ({ ...q, _passageText: shownText, _passageNumber: i + 1, _examLabel: `${mockExamLabel(year, institution)} ${num}번` }));
-        if (json.draftId) draftIds.push(json.draftId);
-        if (json.shortfalls && json.shortfalls.length > 0) {
-          for (const s of json.shortfalls) {
-            shortfallMsgs.push(`${num}번 지문 · ${s.label} ${s.requested - s.generated}개 생성 실패 (CON 환불됨)`);
+        try {
+          const res = await fetch('/api/generate-exam-questions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mockSession.access_token}` },
+            body: JSON.stringify({ text, typeConfigs: validConfigs.map(c => ({ type: c.type, difficulty: c.difficulty, count: c.count })), feature_key: 'mock_exam_question_per_type', mockMeta: { year, grade, institution, numbers: [num] }, academy_id: mockSession.user.id, transformPassage: mockTransformPassage }),
+          });
+          const json = await res.json() as { questions?: ExamQuestion[]; error?: string; required?: number; balance?: number; shortfalls?: { type: string; label: string; requested: number; generated: number }[]; draftId?: string | null; usedText?: string };
+          if (json.error === 'INSUFFICIENT_CON') { setConModal({ required: json.required ?? 0, balance: json.balance ?? 0 }); throw new Error('INSUFFICIENT_CON'); }
+          if (!res.ok) throw new Error(json.error || '생성 실패');
+          // 변형 지문을 선택했다면 서버가 돌려준 usedText(변형된 지문)를 미리보기/PDF에 사용한다.
+          const shownText = json.usedText || text;
+          questionSlots[i] = (json.questions ?? []).map(q => ({ ...q, _passageText: shownText, _passageNumber: i + 1, _examLabel: `${mockExamLabel(year, institution)} ${num}번` }));
+          if (json.draftId) draftIds.push(json.draftId);
+          if (json.shortfalls && json.shortfalls.length > 0) {
+            for (const s of json.shortfalls) {
+              shortfallMsgs.push(`${num}번 지문 · ${s.label} ${s.requested - s.generated}개 생성 실패 (CON 환불됨)`);
+            }
           }
+          completedCount++;
+          setMockProgress(`${completedCount}/${validKeys.length}개 지문 생성 완료...`);
+          mockGenProgress.complete();
+          setMockGenProgressItems(prev => prev.map((it, j) => j === i ? { ...it, status: 'done' } : it));
+        } catch (e) {
+          setMockGenProgressItems(prev => prev.map((it, j) => j === i ? { ...it, status: 'error' } : it));
+          throw e;
         }
-        completedCount++;
-        setMockProgress(`${completedCount}/${validKeys.length}개 지문 생성 완료...`);
-        mockGenProgress.complete();
       })
     );
     const firstFailed = settled.find(r => r.status === 'rejected');
@@ -1901,6 +1910,7 @@ function AiQuestionsContent() {
     msgIntervalRef.current = setInterval(() => { msgIdx = (msgIdx + 1) % msgs.length; setLoadingMsg(msgs[msgIdx]); }, 8000);
 
     genProgress.start(allPassageTexts.length);
+    setGenProgressItems(allPassageTexts.map((_, i) => ({ label: `지문 ${i + 1}`, status: 'active' as const })));
     try {
       const questionSlots = new Array<ExamQuestion[]>(allPassageTexts.length).fill([]);
       // 변형 지문을 선택했다면 서버가 돌려준 변형된 지문을 저장/미리보기 전체에서 일관되게 쓴다.
@@ -1911,32 +1921,38 @@ function AiQuestionsContent() {
       if (allPassageTexts.length > 1) setLoadingMsg(`0/${allPassageTexts.length}개 지문 생성 중...`);
       const settled = await Promise.allSettled(
         allPassageTexts.map(async (passageText, pi) => {
-          const res = await fetch('/api/generate-exam-questions', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              text: passageText,
-              typeConfigs: validConfigs.map(c => ({ type: c.type, difficulty: c.difficulty, count: c.count })),
-              academy_id: userId || undefined,
-              transformPassage,
-            }),
-          });
-          const json = await res.json() as { questions?: ExamQuestion[]; error?: string; required?: number; balance?: number; shortfalls?: { type: string; label: string; requested: number; generated: number }[]; draftId?: string | null; usedText?: string };
-          if (json.error === 'INSUFFICIENT_CON') { setConModal({ required: json.required ?? 0, balance: json.balance ?? 0 }); throw new Error('INSUFFICIENT_CON'); }
-          if (!res.ok) throw new Error(json.error || '오류가 발생했습니다.');
-          // 변형 지문을 선택했다면 서버가 돌려준 usedText(변형된 지문)를 미리보기/PDF에 사용한다.
-          const shownText = json.usedText || passageText;
-          usedPassageTexts[pi] = shownText;
-          questionSlots[pi] = (json.questions ?? []).map(q => ({ ...q, _passageText: shownText, _passageNumber: pi + 1 }));
-          if (json.draftId) draftIds.push(json.draftId);
-          if (json.shortfalls && json.shortfalls.length > 0) {
-            for (const s of json.shortfalls) {
-              shortfallMsgs.push(`${pi + 1}번째 지문 · ${s.label} ${s.requested - s.generated}개 생성 실패 (CON 환불됨)`);
+          try {
+            const res = await fetch('/api/generate-exam-questions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                text: passageText,
+                typeConfigs: validConfigs.map(c => ({ type: c.type, difficulty: c.difficulty, count: c.count })),
+                academy_id: userId || undefined,
+                transformPassage,
+              }),
+            });
+            const json = await res.json() as { questions?: ExamQuestion[]; error?: string; required?: number; balance?: number; shortfalls?: { type: string; label: string; requested: number; generated: number }[]; draftId?: string | null; usedText?: string };
+            if (json.error === 'INSUFFICIENT_CON') { setConModal({ required: json.required ?? 0, balance: json.balance ?? 0 }); throw new Error('INSUFFICIENT_CON'); }
+            if (!res.ok) throw new Error(json.error || '오류가 발생했습니다.');
+            // 변형 지문을 선택했다면 서버가 돌려준 usedText(변형된 지문)를 미리보기/PDF에 사용한다.
+            const shownText = json.usedText || passageText;
+            usedPassageTexts[pi] = shownText;
+            questionSlots[pi] = (json.questions ?? []).map(q => ({ ...q, _passageText: shownText, _passageNumber: pi + 1 }));
+            if (json.draftId) draftIds.push(json.draftId);
+            if (json.shortfalls && json.shortfalls.length > 0) {
+              for (const s of json.shortfalls) {
+                shortfallMsgs.push(`${pi + 1}번째 지문 · ${s.label} ${s.requested - s.generated}개 생성 실패 (CON 환불됨)`);
+              }
             }
+            completedCount++;
+            genProgress.complete();
+            setGenProgressItems(prev => prev.map((it, j) => j === pi ? { ...it, status: 'done' } : it));
+            if (allPassageTexts.length > 1) setLoadingMsg(`${completedCount}/${allPassageTexts.length}개 지문 생성 완료...`);
+          } catch (e) {
+            setGenProgressItems(prev => prev.map((it, j) => j === pi ? { ...it, status: 'error' } : it));
+            throw e;
           }
-          completedCount++;
-          genProgress.complete();
-          if (allPassageTexts.length > 1) setLoadingMsg(`${completedCount}/${allPassageTexts.length}개 지문 생성 완료...`);
         })
       );
       const firstFailed = settled.find(r => r.status === 'rejected');
@@ -2390,7 +2406,9 @@ function AiQuestionsContent() {
             {loading ? loadingMsg : 'AI 문제 생성하기'}
           </button>
           {loading && (
-            <div className="mt-3"><ProgressBar percent={genProgress.percent} colorClassName="bg-indigo-500" /></div>
+            <div className="mt-3">
+              <GenerationProgressCard icon="🎯" title="실전 변형 문제를 생성하고 있습니다." percent={genProgress.percent} items={genProgressItems} />
+            </div>
           )}
 
           {/* 에러 */}
@@ -3159,7 +3177,9 @@ function AiQuestionsContent() {
             {!mockAllPassagesReady && mockLoadingNumbers.size === 0 && <p className="text-xs font-bold text-gray-400 mt-2 text-center">STEP 2에서 지문 번호를 선택하세요</p>}
             {mockLoadingNumbers.size > 0 && <p className="text-xs font-bold text-indigo-400 mt-2 text-center animate-pulse">지문 불러오는 중...</p>}
             {mockGenerating && (
-              <div className="mt-3"><ProgressBar percent={mockGenProgress.percent} colorClassName="bg-indigo-500" /></div>
+              <div className="mt-3">
+                <GenerationProgressCard icon="🎯" title="모의고사 실전 변형 문제를 생성하고 있습니다." percent={mockGenProgress.percent} items={mockGenProgressItems} />
+              </div>
             )}
             {mockProgress && (
               <p className={`text-sm font-bold mt-2 text-center ${mockGenerating ? 'text-indigo-500 animate-pulse' : 'text-gray-500'}`}>{mockProgress}</p>
