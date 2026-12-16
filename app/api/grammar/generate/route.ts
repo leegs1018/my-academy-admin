@@ -646,17 +646,29 @@ export async function POST(request: NextRequest) {
 
   // 9) AI 2차 검증 — Layer1 필수규칙 + Layer2 validation_conditions + Layer3 model_answer_rules
   //    배치 단위로 "복수 정답 가능성/문법 오류/개념 불일치"를 재확인하고, 실패분만 1회 재생성한다.
+  //    생성 단계와 마찬가지로 동시 호출 수를 제한한 워커 큐로 처리한다 — 과거에는 유형별·배치별로
+  //    순차 처리했는데, 문항 수가 많아질수록(예: 50문항) 검증 배치 수도 늘어나 전체 실행 시간이
+  //    선형으로 늘어났고, Vercel 함수 실행 시간 제한(maxDuration)을 넘겨 응답이 중간에 끊기는
+  //    문제가 있었다(끊기면 Vercel이 JSON이 아닌 자체 오류 페이지를 반환해 프론트의 res.json()이
+  //    "Unexpected token... is not valid JSON" 에러를 던짐).
   const successSlots = slots.filter(s => resultsBySlotId[s.questionId]);
   const slotsByTypeForValidation: Record<string, Slot[]> = {};
   for (const s of successSlots) (slotsByTypeForValidation[s.questionType] ??= []).push(s);
 
+  interface ValidationChunk { type: string; chunk: Slot[]; }
+  const validationChunks: ValidationChunk[] = [];
   for (const type of Object.keys(slotsByTypeForValidation)) {
     const typeRow = typeRowByCode[type];
     const batchSize = Math.max(1, typeRow?.batch_size ?? 5);
     const arr = slotsByTypeForValidation[type];
     for (let i = 0; i < arr.length; i += batchSize) {
-      const chunk = arr.slice(i, i + batchSize);
-      const questions = chunk.map(s => resultsBySlotId[s.questionId]);
+      validationChunks.push({ type, chunk: arr.slice(i, i + batchSize) });
+    }
+  }
+
+  const runValidationChunk = async ({ type, chunk }: ValidationChunk): Promise<void> => {
+    const typeRow = typeRowByCode[type];
+    const questions = chunk.map(s => resultsBySlotId[s.questionId]);
 
       // 검증 AI는 생성 AI와 다른 필드 집합을 받는다(GPT 피드백의 "생성/검증 필드 분리" 기준) —
       // judgment_rules/restrictions/validation_conditions 중심, distractor_rules/examples 등은 제외.
@@ -733,9 +745,17 @@ ${validationAssignmentList}
       } catch (e) {
         console.error(`[grammar/generate] AI 2차 검증 실패(type=${type}):`, e);
       }
-      await db.from('grammar_generation_jobs').update({ heartbeat_at: new Date().toISOString() }).eq('id', job.id);
+    await db.from('grammar_generation_jobs').update({ heartbeat_at: new Date().toISOString() }).eq('id', job.id);
+  };
+
+  let validationCursor = 0;
+  const validationWorkers = Array.from({ length: Math.min(MAX_CONCURRENT_BATCHES, validationChunks.length) }, async () => {
+    while (validationCursor < validationChunks.length) {
+      const idx = validationCursor++;
+      await runValidationChunk(validationChunks[idx]);
     }
-  }
+  });
+  await Promise.all(validationWorkers);
 
   // 10) 최종 집계 + 미달분 환불
   const finalQuestions = slots.map(s => resultsBySlotId[s.questionId]).filter(Boolean) as Record<string, unknown>[];
