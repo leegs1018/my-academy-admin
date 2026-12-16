@@ -8,6 +8,29 @@
 
 import { readFileSync } from 'fs';
 import { createClient } from '@supabase/supabase-js';
+import { MAJOR_CATEGORY_RULES } from './grammar-major-rules.mjs';
+import { RULES as TENSE_RULES } from './grammar-concept-rules/g02-tense.mjs';
+import { RULES as MODALS_RULES } from './grammar-concept-rules/g03-modals.mjs';
+import { RULES as PASSIVE_RULES } from './grammar-concept-rules/g04-passive.mjs';
+import { RULES as INFINITIVES_RULES } from './grammar-concept-rules/g05-infinitives.mjs';
+import { RULES as GERUNDS_RULES } from './grammar-concept-rules/g06-gerunds.mjs';
+import { RULES as PARTICIPLES_RULES } from './grammar-concept-rules/g07-participles.mjs';
+import { RULES as PARTICIPIAL_CLAUSES_RULES } from './grammar-concept-rules/g08-participial-clauses.mjs';
+import { RULES as RELATIVES_RULES } from './grammar-concept-rules/g09-relatives.mjs';
+import { RULES as INDIRECT_QUESTIONS_RULES } from './grammar-concept-rules/g21-indirect-questions.mjs';
+import { RULES as NOUNS_RULES } from './grammar-concept-rules/g14-nouns.mjs';
+import { RULES as ARTICLES_RULES } from './grammar-concept-rules/g15-articles.mjs';
+import { RULES as ADJECTIVES_RULES } from './grammar-concept-rules/g17-adjectives.mjs';
+import { RULES as SENTENCE_PATTERNS_RULES } from './grammar-concept-rules/g01-sentence-patterns.mjs';
+import { RULES as CONJUNCTIONS_RULES } from './grammar-concept-rules/g10-conjunctions.mjs';
+import { RULES as SUBJUNCTIVE_RULES } from './grammar-concept-rules/g11-subjunctive.mjs';
+import { RULES as COMPARATIVES_RULES } from './grammar-concept-rules/g12-comparatives.mjs';
+import { RULES as AGREEMENT_RULES } from './grammar-concept-rules/g13-agreement.mjs';
+import { RULES as PRONOUNS_RULES } from './grammar-concept-rules/g16-pronouns.mjs';
+import { RULES as ADVERBS_RULES } from './grammar-concept-rules/g18-adverbs.mjs';
+import { RULES as SPECIAL_STRUCTURES_RULES } from './grammar-concept-rules/g19-special-structures.mjs';
+import { RULES as PREPOSITIONS_RULES } from './grammar-concept-rules/g20-prepositions.mjs';
+import { RULES as SENTENCE_TYPES_RULES } from './grammar-concept-rules/g22-sentence-types.mjs';
 
 function loadEnv() {
   const txt = readFileSync(new URL('../.env.local', import.meta.url), 'utf-8');
@@ -351,18 +374,301 @@ const QUESTION_TYPES = [
 //    학년 기준은 이후 "학습 수준 UI GPT 피드백"에서 제시된 구체화된 표로 재조정.
 //    (공식 교육과정 분류가 아니라 AI 출제를 위한 초기 설정 추천값)
 // ─────────────────────────────────────────────────────────────────────────
+// CEFR 수준·권장 단어 수·세부 규칙은 공식 교육과정 통계가 아니라, AI 출제 품질을 일관되게
+// 제어하기 위해 콘에듀가 설계한 초기 운영 기준이다(GPT 피드백 기반). 문장 길이는 강제 제한이
+// 아니라 목표 범위 — 실제 생성 결과를 비교하며 조정하는 것을 전제로 한다.
 const GRADE_PROFILES = [
-  { code: 'g1', name: '중1', vocab_level: '기초 생활 어휘', sentence_criteria: '짧은 단문 중심' },
-  { code: 'g2', name: '중2', vocab_level: '기본 교과 어휘', sentence_criteria: '단문 및 기본 복문' },
-  { code: 'g3', name: '중3', vocab_level: '중학교 심화 어휘', sentence_criteria: '다양한 복문' },
-  { code: 'h1', name: '고1', vocab_level: '고등학교 기본 어휘', sentence_criteria: '다양한 절과 수식 구조' },
-  { code: 'h2', name: '고2', vocab_level: '고등학교 심화 어휘', sentence_criteria: '복합적인 수식 및 종속절' },
-  { code: 'h3', name: '고3', vocab_level: '수능 수준 어휘', sentence_criteria: '복합적인 구문 및 추상적 표현' },
+  {
+    code: 'g1', name: '중1', cefr_reference: 'A1~A2', recommended_min_words: 5, recommended_max_words: 12,
+    vocabulary_rules: [
+      'CEFR A1~A2 수준의 기초 생활 어휘를 중심으로 사용한다.',
+      '학교생활, 가족, 친구, 음식, 운동, 취미 등 친숙한 어휘를 사용한다.',
+      '추상적 개념, 전문용어, 저빈도 어휘는 지양한다.',
+    ].join('\n'),
+    sentence_structure_rules: [
+      '주어와 동사의 관계가 명확한 단문을 중심으로 구성한다.',
+      '기본적인 목적어, 보어, 전치사구를 활용한다.',
+      '복수의 종속절이나 중첩된 수식 구조는 지양한다.',
+    ].join('\n'),
+    topic_rules: [
+      '학생이 일상생활에서 쉽게 접할 수 있는 상황을 사용한다.',
+      '별도의 배경지식 없이 문장의 의미를 이해할 수 있어야 한다.',
+    ].join('\n'),
+    restrictions: [
+      '선택된 문법 개념 이외의 복잡한 문법 구조는 최소화한다.',
+      '어휘 해석의 어려움이 문법 판단을 방해하지 않도록 한다.',
+    ].join('\n'),
+  },
+  {
+    code: 'g2', name: '중2', cefr_reference: 'A2', recommended_min_words: 8, recommended_max_words: 16,
+    vocabulary_rules: [
+      'CEFR A2 수준의 기본 교과 및 일상생활 어휘를 사용한다.',
+      '경험, 감정, 계획, 여행, 건강, 인간관계 관련 어휘를 활용한다.',
+      '지나치게 추상적이거나 학술적인 어휘는 지양한다.',
+    ].join('\n'),
+    sentence_structure_rules: [
+      '단문과 기본적인 중문 및 복문을 활용한다.',
+      '기본 접속사, 전치사구, 준동사, 간단한 수식어를 활용한다.',
+      '하나의 종속절을 포함하는 문장을 사용할 수 있다.',
+      '주절과 종속절의 관계가 명확하도록 구성한다.',
+    ].join('\n'),
+    topic_rules: [
+      '일상생활, 학교 활동, 여행, 개인적 경험 등을 활용한다.',
+      '구체적이고 쉽게 이해할 수 있는 상황을 제시한다.',
+    ].join('\n'),
+    restrictions: [
+      '복잡한 절의 중첩과 지나치게 긴 명사구는 피한다.',
+      '선택된 문법 개념이 문장의 핵심 평가 요소가 되도록 한다.',
+    ].join('\n'),
+  },
+  {
+    code: 'g3', name: '중3', cefr_reference: 'A2~B1', recommended_min_words: 10, recommended_max_words: 20,
+    vocabulary_rules: [
+      'CEFR A2~B1 수준의 중학교 심화 어휘를 사용한다.',
+      '문화, 환경, 진로, 기술, 사회생활 등 다양한 소재의 어휘를 활용한다.',
+      '기본적인 추상명사와 문맥을 통해 이해할 수 있는 어휘를 허용한다.',
+    ].join('\n'),
+    sentence_structure_rules: [
+      '다양한 중문과 복문을 활용한다.',
+      '관계절, 명사절, 부사절 및 준동사구를 활용할 수 있다.',
+      '명사를 수식하는 구와 절을 포함할 수 있다.',
+      '제한적인 절의 중첩을 허용하되 문장의 핵심 구조는 명확해야 한다.',
+    ].join('\n'),
+    topic_rules: [
+      '개인적 경험뿐 아니라 문화, 환경, 사회적 상황을 활용한다.',
+      '원인과 결과, 조건, 비교 등의 논리적 관계를 포함할 수 있다.',
+    ].join('\n'),
+    restrictions: [
+      '고도의 학술 어휘나 복잡한 다층 수식 구조는 지양한다.',
+      '문법 개념과 무관한 독해 부담을 최소화한다.',
+    ].join('\n'),
+  },
+  {
+    code: 'h1', name: '고1', cefr_reference: 'B1~B2', recommended_min_words: 12, recommended_max_words: 25,
+    vocabulary_rules: [
+      'CEFR B1~B2 수준의 고등학교 기본 어휘를 사용한다.',
+      '사회, 교육, 과학, 심리, 환경 관련 일반 교양 어휘를 활용한다.',
+      '추상명사, 파생어, 다양한 동사 및 형용사 표현을 적절히 활용한다.',
+      '지나치게 전문적이거나 희귀한 어휘는 지양한다.',
+    ].join('\n'),
+    sentence_structure_rules: [
+      '다양한 종속절과 준동사구를 활용한다.',
+      '관계절, 분사구, 전치사구 등을 포함한 명사 수식 구조를 활용한다.',
+      '두 개 이상의 문법 구조가 결합된 문장을 허용한다.',
+      '주어와 동사 사이에 수식어가 포함될 수 있다.',
+      '문장 내 논리적 관계와 핵심 구조가 명확해야 한다.',
+    ].join('\n'),
+    topic_rules: [
+      '고등학교 교과서 및 모의고사에서 접할 수 있는 일반 교양 소재를 활용한다.',
+      '원인과 결과, 주장과 근거, 비교와 대조 등의 관계를 포함할 수 있다.',
+    ].join('\n'),
+    restrictions: [
+      '어휘 난이도만으로 문제의 난이도를 높이지 않는다.',
+      '문법적 판단과 무관한 과도한 배경지식을 요구하지 않는다.',
+    ].join('\n'),
+  },
+  {
+    code: 'h2', name: '고2', cefr_reference: 'B2', recommended_min_words: 15, recommended_max_words: 30,
+    vocabulary_rules: [
+      'CEFR B2 수준의 고등학교 심화 어휘를 사용한다.',
+      '사회과학, 자연과학, 경제, 기술, 인문학 관련 일반 학술 어휘를 활용한다.',
+      '추상명사, 다의어, 파생어, 자연스러운 연어 및 학술적 표현을 활용한다.',
+      '문맥 없이 이해하기 어려운 전문용어와 극단적인 저빈도 어휘는 지양한다.',
+    ].join('\n'),
+    sentence_structure_rules: [
+      '복합적인 종속절과 다층적인 수식 구조를 활용한다.',
+      '관계절, 분사구문, 명사절, 동격절 등을 자연스럽게 결합할 수 있다.',
+      '주어와 동사 사이에 복수의 수식어가 위치할 수 있다.',
+      '긴 명사구, 병렬구조, 삽입구 등을 활용할 수 있다.',
+      '선택된 문법 개념을 평가하는 데 필요한 경우 복잡한 문장 구조를 허용한다.',
+    ].join('\n'),
+    topic_rules: [
+      '경제, 심리, 기술 발전, 사회현상, 과학적 원리 등 심화된 소재를 활용한다.',
+      '추상적인 개념과 복합적인 논리 관계를 포함할 수 있다.',
+    ].join('\n'),
+    restrictions: [
+      '문장 구조가 복잡하더라도 문법적 판단의 근거는 명확해야 한다.',
+      '불필요한 수식어를 추가하여 인위적으로 문장을 길게 만들지 않는다.',
+    ].join('\n'),
+  },
+  {
+    code: 'h3', name: '고3', cefr_reference: 'B2~C1', recommended_min_words: 18, recommended_max_words: 35,
+    vocabulary_rules: [
+      'CEFR B2~C1 수준의 수능 및 고등학교 심화 어휘를 사용한다.',
+      '철학, 인지과학, 사회과학, 경제, 기술, 예술 등 다양한 학술적 소재의 어휘를 활용한다.',
+      '추상적 표현, 명사화, 다의어, 학술적 연어 및 논리적 연결 표현을 자연스럽게 사용한다.',
+      '단순히 어휘 수준을 높이기 위한 희귀 단어 및 전문용어의 남용은 금지한다.',
+    ].join('\n'),
+    sentence_structure_rules: [
+      '복합적인 종속절과 중첩된 수식 구조를 활용한다.',
+      '관계절, 명사절, 분사구문, 동격절, 삽입구 등을 자연스럽게 결합할 수 있다.',
+      '긴 주어, 복합 명사구, 주어와 동사 사이의 수식 구조를 활용할 수 있다.',
+      '문법적으로 필요한 경우 도치, 강조, 생략, 병렬 등의 구조를 활용한다.',
+      '수능 및 고등학교 모의고사에서 볼 수 있는 자연스러운 학술적 문체를 지향한다.',
+      '출제 개념의 특성상 짧은 문장이 적합한 경우에는 권장 단어 수보다 짧게 구성하는 예외를 허용한다.',
+    ].join('\n'),
+    topic_rules: [
+      '추상적인 개념, 학술적 주장, 인과관계, 비교와 대조, 일반화 등을 활용한다.',
+      '단순 일상생활 문장뿐 아니라 논리적 사고가 포함된 문장을 구성한다.',
+    ].join('\n'),
+    restrictions: [
+      '문법 문제를 어휘 문제나 독해 문제로 변질시키지 않는다.',
+      '전문적인 배경지식 없이도 문법적 정답을 판단할 수 있어야 한다.',
+      '불필요하게 난해하거나 부자연스러운 문장을 생성하지 않는다.',
+      '문장 길이와 구조의 복잡성보다 문법적 정확성과 자연스러움을 우선한다.',
+    ].join('\n'),
+  },
 ];
+// 학습 수준은 어휘·문장 길이·구조·소재를 결정하고, 난이도는 문법적 판단 과정·정답 단서의
+// 직접성·오답의 정교함·개념 응용 수준을 결정한다 — 두 축이 섞이지 않도록 설계(GPT 피드백 기반).
+// "출제 개념 범위"는 난이도가 높아져도 사용자가 선택한 소분류 범위를 벗어나지 않는다는 점이 핵심.
 const DIFFICULTY_PROFILES = [
-  { code: 'low', name: '하', judgment_criteria: '직접적', clue_criteria: '명확함', distractor_criteria: '쉽게 구별', structure_criteria: '단순', concept_scope: '기본 용법' },
-  { code: 'mid', name: '중', judgment_criteria: '응용', clue_criteria: '일부 간접적', distractor_criteria: '혼동 가능', structure_criteria: '복합', concept_scope: '응용 용법' },
-  { code: 'high', name: '상', judgment_criteria: '복합적', clue_criteria: '정교한 판단 필요', distractor_criteria: '유사 문법 형태', structure_criteria: '복잡한 수식 및 절', concept_scope: '예외 및 혼동 개념' },
+  {
+    code: 'low', name: '하',
+    purpose: [
+      '선택된 문법 개념의 기본 원리와 대표적인 용법을 이해하고 있는지 평가한다.',
+      '학습자가 해당 문법 규칙을 직접 적용하여 정답을 판단할 수 있도록 출제한다.',
+    ].join('\n'),
+    judgment_criteria: [
+      '하나의 핵심 문법 규칙을 적용하면 정답을 판단할 수 있도록 한다.',
+      '복합적인 문법 분석이나 여러 단계의 추론을 요구하지 않는다.',
+      '선택된 문법 개념의 대표적이고 일반적인 사용 형태를 중심으로 출제한다.',
+    ].join('\n'),
+    clue_criteria: [
+      '정답 판단에 필요한 문법적 또는 의미적 단서를 명확하게 제시한다.',
+      '주어와 동사의 관계, 능동과 수동의 관계, 시제 단서 등이 쉽게 파악되도록 구성한다.',
+      '정답 판단에 불필요한 정보를 최소화한다.',
+    ].join('\n'),
+    distractor_criteria: [
+      '해당 문법 개념의 기초적인 학습 오류를 활용한다.',
+      '올바른 문법 규칙을 알고 있다면 오답을 비교적 쉽게 구별할 수 있도록 한다.',
+      '지나치게 정교한 유사 문법 형태나 예외적인 표현은 지양한다.',
+      '문법 개념과 무관한 엉뚱한 선택지는 사용하지 않는다.',
+    ].join('\n'),
+    structure_criteria: [
+      '선택된 학습 수준의 어휘 및 문장 구조 기준을 준수한다.',
+      '문법 판단에 필요한 핵심 문장 성분의 관계가 명확하게 드러나도록 한다.',
+      '불필요한 삽입구, 중첩된 종속절 및 복잡한 수식 구조를 최소화한다.',
+    ].join('\n'),
+    concept_scope: [
+      '선택된 문법 개념의 기본적인 형태와 대표 용법을 중심으로 출제한다.',
+      '해당 개념과 직접 관련되지 않은 심화 문법이나 예외 규칙을 정답 판단의 필수 조건으로 사용하지 않는다.',
+      '사용자가 선택한 문법 개념 자체가 심화 개념인 경우에는 해당 개념의 가장 기본적인 적용 형태를 출제한다.',
+    ].join('\n'),
+    type_application: [
+      '객관식: 기본 문법 규칙을 통해 정답과 오답을 명확하게 구별할 수 있도록 한다.',
+      '주관식: 수정하거나 변환해야 하는 문법 요소가 명확하도록 구성한다.',
+      '서술형: 필요한 문법 구조와 작성 조건을 직접적으로 제시하고 기본적인 문장 구성을 요구한다.',
+    ].join('\n'),
+    restrictions: [
+      '어휘의 어려움으로 난이도를 조절하지 않는다.',
+      '함정형 문제, 불필요한 복합 판단 및 모호한 문맥을 지양한다.',
+      '지나치게 단순하거나 정답이 문법 지식 없이도 드러나는 문제는 생성하지 않는다.',
+    ].join('\n'),
+  },
+  {
+    code: 'mid', name: '중',
+    purpose: [
+      '선택된 문법 개념의 기본 원리를 이해하고 다양한 문장과 문맥에 적용할 수 있는지 평가한다.',
+      '단순한 문법 규칙 암기를 넘어 문장 구조와 의미 관계를 분석하도록 출제한다.',
+    ].join('\n'),
+    judgment_criteria: [
+      '핵심 문법 규칙과 함께 문장 성분, 수식 관계 또는 의미 관계를 분석하도록 한다.',
+      '필요한 경우 서로 관련된 두 가지 이상의 문법적 단서를 종합하여 판단하도록 한다.',
+      '단순히 특정 단어나 문법 형태를 발견하는 것만으로 정답을 판단할 수 있는 문제를 지양한다.',
+    ].join('\n'),
+    clue_criteria: [
+      '정답 판단에 필요한 단서를 직접적으로 제시하거나 문장 구조 및 문맥에 자연스럽게 포함한다.',
+      '주어와 동사, 수식어와 피수식어, 선행사와 관계사 등의 관계를 분석해야 정답을 판단할 수 있도록 한다.',
+      '필요한 경우 시간적 선후 관계, 논리적 관계, 능동과 수동의 관계를 함께 고려하도록 한다.',
+      '정답 판단에 필요한 정보는 충분히 제공한다.',
+    ].join('\n'),
+    distractor_criteria: [
+      '실제 학습자가 혼동하기 쉬운 문법 형태와 오류를 활용한다.',
+      '형태가 유사하거나 문맥에 따라 사용 가능성이 달라지는 표현을 활용할 수 있다.',
+      '오답이 표면적으로는 자연스러워 보이지만 해당 문장의 문법 구조 또는 의미 관계에는 적합하지 않도록 구성한다.',
+      '선택지 간 길이, 어휘 수준 및 표현 방식의 차이가 정답의 단서가 되지 않도록 한다.',
+    ].join('\n'),
+    structure_criteria: [
+      '선택된 학습 수준의 어휘 및 문장 구조 기준을 준수한다.',
+      '해당 학년에서 허용되는 전치사구, 관계절, 준동사구, 종속절 및 수식 구조를 적절히 활용한다.',
+      '핵심 문장 성분 사이에 수식어를 배치하여 일정 수준의 구조 분석을 요구할 수 있다.',
+      '문법적 판단과 무관한 복잡한 문장 구조는 지양한다.',
+    ].join('\n'),
+    concept_scope: [
+      '선택된 문법 개념의 다양한 적용 형태와 응용 용법을 활용한다.',
+      '선택된 개념과 직접적으로 관련된 유사 문법 형태를 비교 대상으로 활용할 수 있다.',
+      '관련 문법 개념을 활용하더라도 핵심 평가 대상은 사용자가 선택한 문법 개념이어야 한다.',
+      '선택된 소분류의 범위를 벗어나는 독립적인 문법 개념을 주된 평가 대상으로 삼지 않는다.',
+    ].join('\n'),
+    type_application: [
+      '객관식: 실제 혼동하기 쉬운 오답을 구성하고 문장 구조와 문맥을 분석해야 정답을 판단할 수 있도록 한다.',
+      '주관식: 문법적 관계를 파악한 후 적절한 형태로 수정하거나 변환하도록 한다.',
+      '서술형: 주어진 문법 조건을 문장 구조와 의미에 맞게 적용하도록 하며, 필요한 경우 두 가지 이상의 관련 조건을 제시한다.',
+    ].join('\n'),
+    restrictions: [
+      '단순한 규칙 암기만으로 모든 문항의 정답을 판단할 수 있도록 구성하지 않는다.',
+      '희귀 어휘나 불필요하게 긴 문장을 사용하여 난이도를 인위적으로 높이지 않는다.',
+      '복수 정답이 발생하거나 문맥에 따라 정답이 달라지는 모호한 문제를 생성하지 않는다.',
+    ].join('\n'),
+  },
+  {
+    code: 'high', name: '상',
+    purpose: [
+      '선택된 문법 개념에 대한 깊이 있는 이해와 정밀한 문법적 판단 능력을 평가한다.',
+      '문장 구조, 의미 관계, 문법적 기능 및 문맥을 종합적으로 분석하여 정답을 판단하도록 출제한다.',
+      '단순한 형태 암기만으로는 해결하기 어려운 문제를 구성한다.',
+    ].join('\n'),
+    judgment_criteria: [
+      '선택된 문법 개념을 중심으로 복수의 관련 문법적 또는 의미적 단서를 종합하여 판단하도록 한다.',
+      '표면적인 문법 형태뿐 아니라 문장 내에서 수행하는 실제 문법적 기능을 분석하도록 한다.',
+      '필요한 경우 핵심 문장 성분, 수식 범위, 논리적 관계, 시간적 관계, 능동과 수동의 관계 등을 정밀하게 분석하도록 한다.',
+      '선택된 개념의 특성에 따라 일반적인 규칙과 제한 조건을 구별하도록 한다.',
+      '단순한 규칙 적용만으로 즉시 해결되는 문항의 비중을 최소화한다.',
+    ].join('\n'),
+    clue_criteria: [
+      '정답 판단에 필요한 단서를 문장 구조, 수식 관계 또는 문맥에 자연스럽게 포함한다.',
+      '하나의 표면적 단서에만 의존하지 않고 관련 정보를 종합해야 정답을 판단할 수 있도록 한다.',
+      '필요한 경우 가까이 위치한 문장 성분이 아닌 실제 문법적 관계를 분석하도록 구성한다.',
+      '단서를 간접적으로 제시하더라도 정답 판단에 필요한 정보는 반드시 충분해야 한다.',
+      '정보 부족이나 의미적 모호성을 난이도 상승 수단으로 사용하지 않는다.',
+    ].join('\n'),
+    distractor_criteria: [
+      '해당 문법 개념과 혼동하기 쉬운 유사 문법 형태, 기능 및 용법을 활용한다.',
+      '다른 문맥에서는 문법적으로 성립할 수 있지만 주어진 문장에서는 적절하지 않은 표현을 활용한다.',
+      '표면적으로 자연스러워 보이더라도 문장 구조, 의미 관계 또는 문법적 제한 조건에 의해 배제되는 오답을 구성한다.',
+      '오답은 실제 상위권 학습자도 문법적 근거를 분석해야 구별할 수 있도록 설계한다.',
+      '모든 오답에 대해 명확하고 객관적인 오답 근거를 제시할 수 있어야 한다.',
+      '단순한 철자 오류나 문법 개념과 무관한 명백한 오류를 난이도 상의 주요 오답으로 사용하지 않는다.',
+    ].join('\n'),
+    structure_criteria: [
+      '선택된 학습 수준의 어휘 및 문장 구조 기준을 반드시 준수한다.',
+      '해당 학년의 범위 내에서 복합 수식 구조, 종속절, 삽입구, 병렬구조 등을 필요한 경우 활용한다.',
+      '주어와 동사, 선행사와 관계사, 수식어와 피수식어 등의 관계가 표면적으로 즉시 드러나지 않도록 구성할 수 있다.',
+      '문장 구조의 복잡성은 선택된 문법 개념을 평가하는 데 실질적으로 기여해야 한다.',
+      '복잡한 문장 구조가 필요하지 않은 문법 개념에서는 짧은 문장이라도 정교한 문법적 판단을 요구하도록 한다.',
+    ].join('\n'),
+    concept_scope: [
+      '선택된 문법 개념의 심화 적용, 제한 조건, 유사 형태와의 구별을 중심으로 출제한다.',
+      '해당 개념에 실제로 존재하는 예외적 용법이나 혼동하기 쉬운 구조를 활용할 수 있다.',
+      '예외 규칙이 없는 개념에 인위적인 예외를 만들어내지 않는다.',
+      '난이도를 높이기 위해 사용자가 선택하지 않은 문법 개념으로 출제 범위를 변경하지 않는다.',
+      '선택되지 않은 관련 문법은 비교 또는 오답 구성에 활용할 수 있으나 핵심 평가 대상이 되어서는 안 된다.',
+    ].join('\n'),
+    type_application: [
+      '객관식: 문법적으로 유사하고 설득력 있는 선택지를 구성하여 정밀한 구조 분석과 문맥 판단을 요구한다.',
+      '주관식: 오류가 발생한 문법적 원인을 정확히 파악하고 문맥에 적합한 형태로 수정하거나 변환하도록 한다.',
+      '서술형: 선택된 문법 개념을 중심으로 여러 관련 조건을 충족하면서 의미를 유지하고 정확한 문장을 구성하도록 한다. 문법적으로 타당하고 제시 조건을 충족하는 다양한 답안은 정답으로 인정할 수 있도록 한다.',
+    ].join('\n'),
+    restrictions: [
+      '학년 기준을 초과하는 어휘나 문장 구조를 사용하여 난이도를 높이지 않는다.',
+      '단순히 문장을 길게 만들거나 수식어를 추가하는 방식으로 난이도를 높이지 않는다.',
+      '전문적인 배경지식, 과도한 독해 능력 또는 희귀 어휘 지식을 요구하지 않는다.',
+      '문체상의 선호나 사용 빈도 차이를 절대적인 문법 오류로 취급하지 않는다.',
+      '복수 정답, 논쟁의 여지가 있는 문법 판단 및 부자연스러운 표현을 허용하지 않는다.',
+      '난이도보다 문법적 정확성, 정답의 타당성 및 문장의 자연스러움을 우선한다.',
+    ].join('\n'),
+  },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -381,111 +687,40 @@ const SCHOOL_EXAM_TAG_TARGETS = [
 ];
 
 // ─────────────────────────────────────────────────────────────────────────
-// 5) 개념별 상세 규칙(Layer 2) — 사용자가 직접 예시로 제공한 개념만 상세 작성.
-//    나머지 모든 리프는 아래 genericConceptRule()로 기본값을 생성한다.
+// 5) 개념별 상세 규칙(Layer 2) — "문법 개념별 상세 출제 프롬프트 구축" 작업으로
+//    대분류 단위로 전체 소분류를 순차적으로 완성해 나간다(scripts/grammar-concept-rules/).
+//    아직 작성되지 않은 리프는 아래 genericConceptRule()로 placeholder(version:1)를 생성하며,
+//    이 placeholder는 해당 대분류 파일이 작성되는 즉시 version:2로 자동 승급된다
+//    (아래 "버전 기준 upsert" 로직 참고 — 절대 범용 규칙을 최신 규칙 위에 덮어쓰지 않는다).
 // ─────────────────────────────────────────────────────────────────────────
 function genericConceptRule(leafName) {
   return {
     definition: `${leafName} 관련 문법 개념`,
     target_forms: [],
+    learning_objectives: [],
+    concept_scope: [],
     generation_conditions: [
       '문법적으로 정확한 문장을 구성할 것',
       '목표 문법 개념이 명확히 드러나는 문맥을 제공할 것',
       '정답 외 선택지가 성립하지 않는 명확한 근거가 있을 것',
     ],
-    allowed_patterns: [], forbidden_patterns: [], common_errors: [], confusing_concepts: [],
+    allowed_patterns: [], forbidden_patterns: [],
+    judgment_rules: [], distractor_rules: [],
+    common_errors: [], confusing_concepts: [],
+    difficulty_guidelines: {}, restrictions: [],
     validation_conditions: ['객관식 정답은 반드시 하나일 것', '목표 문법 개념과 정답이 일치할 것'],
-    examples: [], version: 1,
+    examples: {}, explanation_rules: [],
+    version: 1,
   };
 }
 
-// key: [대분류, 중분류, 소분류] 경로(exact match) → rule
-const DETAILED_CONCEPT_RULES = [
-  {
-    path: ['관계사', '관계대명사', '주격 관계대명사'],
-    rule: {
-      definition: '관계절에서 주어 역할을 하는 관계대명사',
-      target_forms: ['who', 'which', 'that'],
-      generation_conditions: ['명시적인 선행사가 존재해야 한다.', '관계대명사가 관계절의 주어 역할을 해야 한다.'],
-      allowed_patterns: [],
-      forbidden_patterns: ['관계절 내부에 별도의 주어가 존재하는 구조', 'who와 that이 모두 정답이 되는 선택지 구성', 'which와 that이 모두 정답이 되는 선택지 구성'],
-      common_errors: ['주격 관계대명사와 목적격 관계대명사의 혼동', '주격 관계대명사의 잘못된 생략'],
-      confusing_concepts: ['목적격 관계대명사'],
-      validation_conditions: ['객관식 정답은 반드시 하나여야 한다.', '선행사와 관계절 동사의 수가 일치해야 한다.', '관계대명사가 실제로 주어 역할을 해야 한다.'],
-      examples: [], version: 1,
-    },
-  },
-  {
-    path: ['관계사', '관계대명사', '목적격 관계대명사'],
-    rule: {
-      definition: '관계절에서 목적어 역할을 하는 관계대명사',
-      target_forms: ['whom', 'who', 'which', 'that'],
-      generation_conditions: ['명시적인 선행사가 존재해야 한다.', '관계대명사가 관계절의 목적어 역할을 해야 한다.', '목적격 관계대명사는 생략 가능하다는 점을 선택지 구성에 반영할 수 있다.'],
-      allowed_patterns: [],
-      forbidden_patterns: ['관계절 내부에 목적어가 중복으로 존재하는 구조', 'whom과 who가 모두 자연스러운 상황에서 복수 정답이 되는 선택지 구성'],
-      common_errors: ['목적격 관계대명사와 주격 관계대명사의 혼동', '목적격 관계대명사 뒤에 불필요한 목적어를 중복 배치하는 오류'],
-      confusing_concepts: ['주격 관계대명사'],
-      validation_conditions: ['객관식 정답은 반드시 하나여야 한다.', '관계대명사가 실제로 목적어 역할을 해야 한다.', '선행사가 명확해야 한다.'],
-      examples: [], version: 1,
-    },
-  },
-  {
-    path: ['관계사', '관계대명사', '소유격 관계대명사'],
-    rule: {
-      definition: '선행사와 관계절 명사 사이의 소유 관계를 나타내는 관계대명사',
-      target_forms: ['whose'],
-      generation_conditions: ['whose 뒤에는 반드시 명사가 와야 한다.', '선행사와 whose 뒤 명사 사이에 소유 관계가 성립해야 한다.'],
-      allowed_patterns: [],
-      forbidden_patterns: ['whose 뒤에 명사 없이 동사나 형용사가 오는 구조', '소유 관계가 아닌 문맥에서 whose를 사용하는 구성'],
-      common_errors: ["whose를 who's(who is의 축약형)와 혼동", '소유격 관계대명사 자리에 주격·목적격 관계대명사를 사용하는 오류'],
-      confusing_concepts: ['주격 관계대명사', '목적격 관계대명사'],
-      validation_conditions: ['객관식 정답은 반드시 하나여야 한다.', 'whose 뒤 명사와 선행사의 소유 관계가 명확해야 한다.'],
-      examples: [], version: 1,
-    },
-  },
-  {
-    path: ['관계사', '관계대명사 that', 'that을 선호하는 경우'],
-    rule: {
-      definition: '관계대명사 that을 다른 관계대명사보다 우선적으로 사용해야 하는 환경',
-      target_forms: ['that'],
-      generation_conditions: ['선행사에 서수·최상급·all/every/no/the only/the same 등의 한정어가 포함된 경우를 활용할 것', '선행사가 사람과 사물을 모두 포함하는 경우를 활용할 것'],
-      allowed_patterns: [],
-      forbidden_patterns: ['that을 선호하는 환경에서 who/which만 정답으로 처리하는 구성', '계속적 용법(콤마 + 관계대명사)에 that을 사용하는 구성'],
-      common_errors: ['that을 선호하는 환경을 인지하지 못하고 who/which를 사용하는 오류', '계속적 용법에 실수로 that을 사용하는 오류'],
-      confusing_concepts: ['주격 관계대명사', '목적격 관계대명사'],
-      validation_conditions: ['객관식 정답은 반드시 하나여야 한다.', '선행사의 한정어 조건이 명확히 드러나야 한다.'],
-      examples: [], version: 1,
-    },
-  },
-  {
-    path: ['관계사', '관계대명사 what', 'what의 기본 용법'],
-    rule: {
-      definition: "선행사를 포함하는 관계대명사로 '~하는 것'의 의미를 나타내는 what",
-      target_forms: ['what'],
-      generation_conditions: ['what이 이끄는 절이 명사절(주어·목적어·보어)로 기능해야 한다.', '문장에 what의 선행사가 별도로 존재하지 않아야 한다.'],
-      allowed_patterns: [],
-      forbidden_patterns: ['선행사가 명시된 문맥에서 what을 사용하는 구성', 'that으로 바꿔도 의미가 그대로 성립하는 모호한 선택지 구성'],
-      common_errors: ['선행사가 있는 자리에 what을 사용하는 오류', 'what과 that(관계대명사/접속사)의 혼동'],
-      confusing_concepts: ['관계대명사 that'],
-      validation_conditions: ['객관식 정답은 반드시 하나여야 한다.', 'what이 이끄는 절이 완전한 명사절 역할을 해야 한다.'],
-      examples: [], version: 1,
-    },
-  },
-  {
-    // 사용자가 AI 생성 로직 설계 예시로 직접 제공한 규칙(완료수동분사) — 필드명만 스키마에 맞게 변환.
-    path: ['분사구문', '완료분사구문', 'having been + p.p.'],
-    rule: {
-      definition: '완료 시점의 수동 의미를 나타내는 분사구문 (having been + p.p.)',
-      target_forms: ['having been + p.p.'],
-      generation_conditions: ['분사의 의미상 주어와 동사는 수동 관계일 것', '분사의 동작이 주절의 동작보다 앞설 것', '선행 동작을 판단할 수 있는 문맥을 제공할 것', '다른 선택지가 문법적으로 성립하지 않을 것'],
-      allowed_patterns: [],
-      forbidden_patterns: ['V-ing 형태가 정답과 혼동되는 선택지 구성', 'having + p.p. 형태가 정답과 혼동되는 선택지 구성', 'being + p.p. 형태가 정답과 혼동되는 선택지 구성'],
-      common_errors: [],
-      confusing_concepts: ['능동·수동 분사구문', 'having + p.p.'],
-      validation_conditions: ['정답은 반드시 하나일 것', '목표 문법 개념과 정답이 일치할 것', '의미상 주어가 명확할 것'],
-      examples: [], version: 1,
-    },
-  },
+// key: [대분류, 중분류, 소분류] 경로(exact match) → rule — 완성된 대분류 파일을 여기 합친다.
+const ALL_CONCEPT_RULES = [
+  ...SENTENCE_PATTERNS_RULES, ...TENSE_RULES, ...MODALS_RULES, ...PASSIVE_RULES, ...INFINITIVES_RULES,
+  ...GERUNDS_RULES, ...PARTICIPLES_RULES, ...PARTICIPIAL_CLAUSES_RULES, ...RELATIVES_RULES,
+  ...NOUNS_RULES, ...ARTICLES_RULES, ...ADJECTIVES_RULES, ...INDIRECT_QUESTIONS_RULES,
+  ...CONJUNCTIONS_RULES, ...SUBJUNCTIVE_RULES, ...COMPARATIVES_RULES, ...AGREEMENT_RULES,
+  ...PRONOUNS_RULES, ...ADVERBS_RULES, ...SPECIAL_STRUCTURES_RULES, ...PREPOSITIONS_RULES, ...SENTENCE_TYPES_RULES,
 ];
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -515,6 +750,7 @@ async function main() {
   const majorRows = TAXONOMY.map((major, mi) => ({
     code: `g${String(mi + 1).padStart(2, '0')}`,
     name: major.name, depth: 1, is_generatable: false, sort_order: mi,
+    common_rules: MAJOR_CATEGORY_RULES[major.name] ?? [],
   }));
   await upsertChunked('grammar_categories', majorRows, 'code');
   const { data: majorsInDb } = await db.from('grammar_categories').select('id, code').in('code', majorRows.map(r => r.code));
@@ -608,32 +844,31 @@ async function main() {
   }
   console.log(`  → ${compatRows.length}개 예외 등록 완료`);
 
-  console.log('9) 개념 규칙(Layer 2) — 없으면 insert, 있으면 보존...');
-  const { data: existingRules } = await db.from('grammar_concept_rules').select('category_id');
-  const existingRuleCategoryIds = new Set((existingRules ?? []).map(r => r.category_id));
+  console.log('9) 개념 규칙(Layer 2) — 버전 기준 upsert(기존 버전 이상이면 보존)...');
+  const { data: existingRules } = await db.from('grammar_concept_rules').select('category_id, version');
+  const existingVersionByCategoryId = new Map((existingRules ?? []).map(r => [r.category_id, r.version ?? 1]));
 
   const detailedByLeafCode = {};
-  for (const d of DETAILED_CONCEPT_RULES) {
+  for (const d of ALL_CONCEPT_RULES) {
     const leafCode = leafCodeByPath[d.path.join('>')];
     if (!leafCode) { console.warn(`  ⚠ 상세 규칙 대상 경로 "${d.path.join(' > ')}"를 찾지 못했습니다.`); continue; }
     detailedByLeafCode[leafCode] = d.rule;
   }
 
-  const newRuleRows = [];
+  const upsertRuleRows = [];
+  let preservedCount = 0;
   for (const leafRow of leafRows) {
     const categoryId = idByCode[leafRow.code];
-    if (existingRuleCategoryIds.has(categoryId)) continue; // 이미 있으면 절대 덮어쓰지 않음(수기 개선 보존)
     const rule = detailedByLeafCode[leafRow.code] ?? genericConceptRule(leafRow.name);
-    newRuleRows.push({ category_id: categoryId, ...rule });
+    const existingVersion = existingVersionByCategoryId.get(categoryId);
+    // 기존 행이 이 스크립트가 제시하는 버전과 같거나 더 높으면(운영 중 수기 개선 포함) 건드리지 않는다.
+    if (existingVersion !== undefined && existingVersion >= (rule.version ?? 1)) { preservedCount++; continue; }
+    upsertRuleRows.push({ category_id: categoryId, ...rule });
   }
-  if (newRuleRows.length > 0) {
-    const CHUNK = 500;
-    for (let i = 0; i < newRuleRows.length; i += CHUNK) {
-      const { error } = await db.from('grammar_concept_rules').insert(newRuleRows.slice(i, i + CHUNK));
-      if (error) throw new Error(`grammar_concept_rules insert 실패: ${error.message}`);
-    }
+  if (upsertRuleRows.length > 0) {
+    await upsertChunked('grammar_concept_rules', upsertRuleRows, 'category_id');
   }
-  console.log(`  → 신규 ${newRuleRows.length}건 insert (기존 ${existingRuleCategoryIds.size}건은 보존)`);
+  console.log(`  → ${upsertRuleRows.length}건 insert/upgrade (기존 버전 보존 ${preservedCount}건)`);
 
   console.log('완료.');
   console.log(`대분류 ${majorRows.length} / 중분류 ${mediumRows.length} / 소분류 ${leafRows.length}`);

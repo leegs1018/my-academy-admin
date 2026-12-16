@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { Pencil } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { generateId } from '@/lib/uuid';
 import { notifyConBalanceChanged, CON_BALANCE_CHANGED_EVENT } from '@/lib/conBalance';
@@ -31,7 +32,7 @@ interface CategoryNode {
 interface BootstrapData {
   categories: CategoryNode[];
   questionTypes: { code: string; name: string; category: string }[];
-  gradeProfiles: { code: string; name: string; vocabLevel: string | null; sentenceCriteria: string | null }[];
+  gradeProfiles: { code: string; name: string; cefrReference: string | null; recommendedMinWords: number | null; recommendedMaxWords: number | null }[];
   difficultyProfiles: { code: string; name: string }[];
 }
 
@@ -420,6 +421,40 @@ export default function GrammarQuestionsPage() {
   const [expandedSummaryMajors, setExpandedSummaryMajors] = useState<Set<number>>(new Set());
   const [showIncludedConcepts, setShowIncludedConcepts] = useState(false);
   const [showExcludedConcepts, setShowExcludedConcepts] = useState(false);
+  const [showTypeDetail, setShowTypeDetail] = useState(false);
+  const [returnToStep, setReturnToStep] = useState<number | null>(null);
+  const editSnapshotRef = useRef<{ selectedLeafIds: Set<number>; grade: string; difficulty: string; selectedTypes: Set<string> } | null>(null);
+
+  // 문항 수(5단계) "출제 설정 확인"에서 특정 단계로 돌아가 수정하는 경우, 진입 시점의
+  // 선택값을 스냅샷해둔다 — "수정 취소"를 누르면 그 사이 바꾼 내용을 되돌리기 위함.
+  const enterEditMode = useCallback((targetStep: number) => {
+    setReturnToStep(prev => {
+      if (prev === null) {
+        editSnapshotRef.current = { selectedLeafIds: new Set(selectedLeafIds), grade, difficulty, selectedTypes: new Set(selectedTypes) };
+      }
+      return 5;
+    });
+    setStep(targetStep);
+  }, [selectedLeafIds, grade, difficulty, selectedTypes]);
+
+  const completeEdit = useCallback(() => {
+    editSnapshotRef.current = null;
+    setStep(returnToStep ?? 5);
+    setReturnToStep(null);
+  }, [returnToStep]);
+
+  const cancelEdit = useCallback(() => {
+    const snap = editSnapshotRef.current;
+    if (snap) {
+      setSelectedLeafIds(snap.selectedLeafIds);
+      setGrade(snap.grade);
+      setDifficulty(snap.difficulty);
+      setSelectedTypes(snap.selectedTypes);
+    }
+    editSnapshotRef.current = null;
+    setStep(returnToStep ?? 5);
+    setReturnToStep(null);
+  }, [returnToStep]);
 
   // 배분(diagonal 순서)에 쓰이는 개념 순서 — selectedLeafIds가 바뀌면 추가/삭제만 반영하고
   // 기존 순서는 유지한다. "개념 재배분" 버튼이 이 순서를 섞어 미출제 개념을 바꿔볼 수 있게 한다.
@@ -469,11 +504,6 @@ export default function GrammarQuestionsPage() {
     const map = new Map<number, CategoryNode>();
     if (bootstrap) for (const leaf of flattenLeaves(bootstrap.categories)) map.set(leaf.id, leaf);
     return map;
-  }, [bootstrap]);
-
-  const schoolExamLeafIds = useMemo(() => {
-    if (!bootstrap) return [];
-    return flattenLeaves(bootstrap.categories).filter(l => l.tags.includes('school_exam')).map(l => l.id);
   }, [bootstrap]);
 
   // ─── 데이터 로딩 ───────────────────────────────────────────────────────
@@ -554,15 +584,6 @@ export default function GrammarQuestionsPage() {
     });
   }, [mediumState]);
 
-  const quickSelectSchoolExam = useCallback(() => {
-    const allSelected = schoolExamLeafIds.length > 0 && schoolExamLeafIds.every(id => selectedLeafIds.has(id));
-    setSelectedLeafIds(prev => {
-      const next = new Set(prev);
-      schoolExamLeafIds.forEach(id => allSelected ? next.delete(id) : next.add(id));
-      return next;
-    });
-  }, [schoolExamLeafIds, selectedLeafIds]);
-
   const majorSelectedCount = useCallback((major: CategoryNode): number => {
     let count = 0;
     for (const medium of major.children) for (const leaf of medium.children) if (selectedLeafIds.has(leaf.id)) count++;
@@ -631,6 +652,17 @@ export default function GrammarQuestionsPage() {
       })
       .filter(m => m.count > 0);
   }, [bootstrap, selectedLeafIds]);
+
+  // STEP 5 "출제 설정 확인" — 선택된 문제 유형을 객관식/주관식/서술형 그룹별로 묶는다.
+  const typeSummaryByGroup = useMemo(() => {
+    if (!bootstrap) return [];
+    return (['choice', 'short', 'essay'] as const)
+      .map(group => {
+        const types = bootstrap.questionTypes.filter(t => t.category === group && selectedTypes.has(t.code));
+        return { group, label: TYPE_GROUP_LABELS[group] ?? group, names: types.map(t => TYPE_INFO[t.code]?.label ?? t.name) };
+      })
+      .filter(g => g.names.length > 0);
+  }, [bootstrap, selectedTypes]);
 
   // STEP 5 "예상 문항 배분" — 개념×유형 배분 계획을 유형별로 합산한다.
   const typeBreakdown = useMemo(() => {
@@ -997,15 +1029,16 @@ export default function GrammarQuestionsPage() {
             ))}
           </div>
 
+          {returnToStep !== null && step !== returnToStep && (
+            <div className="mb-5 flex items-center gap-2 bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-2.5">
+              <span className="text-xs font-black text-indigo-600">✏️ 출제 설정 수정 모드</span>
+              <span className="text-xs font-bold text-indigo-400">— 하단의 &apos;수정 완료&apos;를 누르면 문항 수 설정으로 돌아갑니다.</span>
+            </div>
+          )}
+
           {/* STEP 1: 문법 개념 */}
           {step === 1 && (
             <div className="space-y-4">
-              <button onClick={quickSelectSchoolExam}
-                className="w-full flex items-center justify-between py-3 px-4 bg-indigo-50 border border-indigo-200 text-indigo-700 text-sm font-black rounded-2xl hover:bg-indigo-100">
-                <span>✨ 내신 핵심 문법 빠른 선택</span>
-                <span className="text-xs">{schoolExamLeafIds.filter(id => selectedLeafIds.has(id)).length}/{schoolExamLeafIds.length}</span>
-              </button>
-
               <div>
                 <p className="text-sm font-black text-slate-700">대분류</p>
                 <p className="text-xs text-slate-400 mb-2">출제할 문법 단원을 선택하세요.</p>
@@ -1144,7 +1177,10 @@ export default function GrammarQuestionsPage() {
                     <span className="text-lg flex-shrink-0">🎓</span>
                     <div>
                       <p className="text-sm font-black text-slate-700 mb-0.5">{g.name} 학습 수준</p>
-                      <p className="text-xs text-slate-500">{g.vocabLevel}, {g.sentenceCriteria} 기준으로 문제를 생성합니다.</p>
+                      <p className="text-xs text-slate-500">
+                        {g.cefrReference ? `CEFR ${g.cefrReference}` : ''}
+                        {g.recommendedMinWords && g.recommendedMaxWords ? ` · 문장당 ${g.recommendedMinWords}~${g.recommendedMaxWords}단어 내외` : ''} 기준으로 문제를 생성합니다.
+                      </p>
                     </div>
                   </div>
                 );
@@ -1332,7 +1368,7 @@ export default function GrammarQuestionsPage() {
                   <div className="py-2.5">
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-xs font-bold text-slate-400">문법 개념</span>
-                      <button onClick={() => setStep(1)} className="text-xs font-bold text-indigo-500 hover:text-indigo-600">✏️ 수정</button>
+                      <button onClick={() => enterEditMode(1)} className="inline-flex items-center gap-1 text-xs font-bold text-indigo-500 hover:text-indigo-600"><Pencil className="w-3 h-3" />수정</button>
                     </div>
                     <div className="space-y-1.5">
                       {conceptSummary.map(m => {
@@ -1351,11 +1387,11 @@ export default function GrammarQuestionsPage() {
                               </span>
                             </button>
                             {open && (
-                              <div className="mt-2 pt-2 border-t border-slate-100 space-y-1.5">
+                              <div className="mt-2 pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3">
                                 {m.mediums.map((medium, j) => (
                                   <div key={j}>
-                                    <p className="text-xs font-bold text-slate-500">{medium.name}</p>
-                                    <p className="text-xs text-slate-400">{medium.leafNames.join(', ')}</p>
+                                    <p className="text-xs font-black text-slate-700">{medium.name}</p>
+                                    <p className="text-xs text-slate-500 mt-0.5">{medium.leafNames.join(', ')}</p>
                                   </div>
                                 ))}
                               </div>
@@ -1369,7 +1405,7 @@ export default function GrammarQuestionsPage() {
                     <span className="text-xs font-bold text-slate-400">학습 수준</span>
                     <span className="flex items-center gap-2">
                       <span className="text-sm font-black text-slate-800">{GRADE_FULL_NAME[grade] ?? bootstrap.gradeProfiles.find(g => g.code === grade)?.name}</span>
-                      <button onClick={() => setStep(2)} className="text-xs font-bold text-indigo-500 hover:text-indigo-600">✏️ 수정</button>
+                      <button onClick={() => enterEditMode(2)} className="inline-flex items-center gap-1 text-xs font-bold text-indigo-500 hover:text-indigo-600"><Pencil className="w-3 h-3" />수정</button>
                     </span>
                   </div>
                   <div className="py-2.5 flex items-center justify-between">
@@ -1379,15 +1415,32 @@ export default function GrammarQuestionsPage() {
                         {bootstrap.difficultyProfiles.find(d => d.code === difficulty)?.name}
                         {DIFFICULTY_INFO[difficulty]?.subtitle ? ` · ${DIFFICULTY_INFO[difficulty].subtitle}` : ''}
                       </span>
-                      <button onClick={() => setStep(3)} className="text-xs font-bold text-indigo-500 hover:text-indigo-600">✏️ 수정</button>
+                      <button onClick={() => enterEditMode(3)} className="inline-flex items-center gap-1 text-xs font-bold text-indigo-500 hover:text-indigo-600"><Pencil className="w-3 h-3" />수정</button>
                     </span>
                   </div>
-                  <div className="py-2.5 flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-400">문제 유형</span>
-                    <span className="flex items-center gap-2">
-                      <span className="text-sm font-black text-slate-800">{selectedTypes.size}종</span>
-                      <button onClick={() => setStep(4)} className="text-xs font-bold text-indigo-500 hover:text-indigo-600">✏️ 수정</button>
-                    </span>
+                  <div className="py-2.5">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-bold text-slate-400">문제 유형</span>
+                      <button onClick={() => enterEditMode(4)} className="inline-flex items-center gap-1 text-xs font-bold text-indigo-500 hover:text-indigo-600"><Pencil className="w-3 h-3" />수정</button>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-black text-slate-800">
+                        {typeSummaryByGroup.map(g => `${g.label} ${g.names.length}종`).join(' · ')}
+                      </span>
+                      <button onClick={() => setShowTypeDetail(v => !v)} className="text-[11px] font-bold text-slate-400 hover:text-slate-500">
+                        상세 보기 {showTypeDetail ? '▲' : '▼'}
+                      </button>
+                    </div>
+                    {showTypeDetail && (
+                      <div className="mt-2 pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3">
+                        {typeSummaryByGroup.map(g => (
+                          <div key={g.group}>
+                            <p className="text-xs font-black text-slate-700">{g.label}</p>
+                            <p className="text-xs text-slate-500 mt-0.5">{g.names.join(', ')}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div className="py-2.5 flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-400">총 문항 수</span>
@@ -1533,14 +1586,22 @@ export default function GrammarQuestionsPage() {
           )}
 
           <div className="flex justify-between items-center gap-3 mt-6">
-            <button onClick={() => setStep(s => Math.max(1, s - 1))} disabled={step === 1}
-              className="flex-shrink-0 px-5 py-2.5 bg-slate-100 text-slate-500 text-sm font-black rounded-xl disabled:opacity-30">이전</button>
+            <button onClick={returnToStep !== null && step !== returnToStep ? cancelEdit : () => setStep(s => Math.max(1, s - 1))}
+              disabled={!(returnToStep !== null && step !== returnToStep) && step === 1}
+              className="flex-shrink-0 px-5 py-2.5 bg-slate-100 text-slate-500 text-sm font-black rounded-xl disabled:opacity-30">
+              {returnToStep !== null && step !== returnToStep ? '수정 취소' : '이전'}
+            </button>
             {step < 5 ? (
               <div className="flex items-center gap-3">
                 {step === 1 && <span className="text-xs font-bold text-slate-400">{selectedLeafIds.size}개 개념 선택</span>}
                 {step === 4 && <span className="text-xs font-bold text-slate-400">총 {selectedTypes.size}개 유형 선택</span>}
-                <button onClick={() => setStep(s => Math.min(5, s + 1))} disabled={!canProceed(step)}
-                  className="px-5 py-2.5 bg-indigo-600 text-white text-sm font-black rounded-xl disabled:opacity-30">다음</button>
+                {returnToStep !== null && step !== returnToStep ? (
+                  <button onClick={completeEdit} disabled={!canProceed(step)}
+                    className="px-5 py-2.5 bg-indigo-600 text-white text-sm font-black rounded-xl disabled:opacity-30">✓ 수정 완료</button>
+                ) : (
+                  <button onClick={() => setStep(s => Math.min(5, s + 1))} disabled={!canProceed(step)}
+                    className="px-5 py-2.5 bg-indigo-600 text-white text-sm font-black rounded-xl disabled:opacity-30">다음</button>
+                )}
               </div>
             ) : (
               <button onClick={handleGenerate} disabled={generating || !allocationPreview.result}

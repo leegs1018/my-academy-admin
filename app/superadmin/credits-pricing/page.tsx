@@ -709,6 +709,7 @@ export default function ConPricingPage() {
       ) : (
         <div className="space-y-4">
           {SECTIONS.filter(s => SECTION_TABS[s.key] === activeTab).map(renderSectionCard)}
+          {activeTab === '문법 문제 생성' && <GrammarTagManager />}
           {activeTab === '설정 및 통계' && <SettingsAndStatsExtra
             costSaveStatus={costSaveStatus} exchangeRate={exchangeRate} rateDate={rateDate} rateError={rateError}
             modelPricing={modelPricing} setModelPricing={setModelPricing}
@@ -955,5 +956,266 @@ function SettingsAndStatsExtra({
         )}
       </div>
     </>
+  );
+}
+
+/* ───────────────────────────────────────────────────────────────────────── */
+/* 문법 문제 생성 — 빠른 선택 태그 관리 */
+
+interface GrammarTagCategoryNode { id: number; name: string; depth: number; children: GrammarTagCategoryNode[] }
+interface GrammarTag { id: number; code: string; name: string; sortOrder: number; leafIds: number[] }
+
+function flattenGrammarLeaves(nodes: GrammarTagCategoryNode[]): GrammarTagCategoryNode[] {
+  const out: GrammarTagCategoryNode[] = [];
+  for (const n of nodes) {
+    if (n.depth === 3) out.push(n);
+    out.push(...flattenGrammarLeaves(n.children));
+  }
+  return out;
+}
+
+function GrammarTagManager() {
+  const [categories, setCategories] = useState<GrammarTagCategoryNode[]>([]);
+  const [tags, setTags] = useState<GrammarTag[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const [newCode, setNewCode] = useState('');
+  const [newName, setNewName] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
+
+  const [editingTagId, setEditingTagId] = useState<number | null>(null);
+  const [draftLeafIds, setDraftLeafIds] = useState<Set<number>>(new Set());
+  const [expandedMajorId, setExpandedMajorId] = useState<number | null>(null);
+  const [savingAssign, setSavingAssign] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [renamingId, setRenamingId] = useState<number | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+
+  const load = useCallback(() => {
+    setLoading(true);
+    fetch('/api/superadmin/grammar-tags')
+      .then(r => r.json())
+      .then(data => {
+        setCategories(data.categories ?? []);
+        setTags(data.tags ?? []);
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handleCreate = async () => {
+    setCreateError('');
+    if (!newCode.trim() || !newName.trim()) { setCreateError('code와 이름을 모두 입력해주세요.'); return; }
+    setCreating(true);
+    try {
+      const res = await fetch('/api/superadmin/grammar-tags', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: newCode.trim(), name: newName.trim() }),
+      });
+      const d = await res.json();
+      if (!res.ok) { setCreateError(d.error ?? '생성에 실패했습니다.'); return; }
+      setTags(prev => [...prev, d.tag]);
+      setNewCode(''); setNewName('');
+    } finally { setCreating(false); }
+  };
+
+  const startEditAssign = (tag: GrammarTag) => {
+    setEditingTagId(tag.id);
+    setDraftLeafIds(new Set(tag.leafIds));
+    setExpandedMajorId(null);
+  };
+
+  const saveAssign = async () => {
+    if (editingTagId == null) return;
+    setSavingAssign(true);
+    try {
+      const res = await fetch('/api/superadmin/grammar-tags', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tagId: editingTagId, leafIds: [...draftLeafIds] }),
+      });
+      if (res.ok) {
+        setTags(prev => prev.map(t => t.id === editingTagId ? { ...t, leafIds: [...draftLeafIds] } : t));
+        setEditingTagId(null);
+      }
+    } finally { setSavingAssign(false); }
+  };
+
+  const handleDelete = async (tagId: number) => {
+    if (!confirm('이 태그를 삭제하시겠습니까? 연결된 문법 개념 지정도 함께 삭제됩니다.')) return;
+    setDeletingId(tagId);
+    try {
+      const res = await fetch(`/api/superadmin/grammar-tags?tagId=${tagId}`, { method: 'DELETE' });
+      if (res.ok) setTags(prev => prev.filter(t => t.id !== tagId));
+    } finally { setDeletingId(null); }
+  };
+
+  const startRename = (tag: GrammarTag) => { setRenamingId(tag.id); setRenameValue(tag.name); };
+  const saveRename = async (tagId: number) => {
+    const trimmed = renameValue.trim();
+    if (!trimmed) return;
+    const res = await fetch('/api/superadmin/grammar-tags', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tagId, name: trimmed }),
+    });
+    if (res.ok) {
+      setTags(prev => prev.map(t => t.id === tagId ? { ...t, name: trimmed } : t));
+      setRenamingId(null);
+    }
+  };
+
+  const toggleLeaf = (id: number) => {
+    setDraftLeafIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
+  return (
+    <div className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+      <div className="px-6 py-3 bg-slate-800/60">
+        <h2 className="text-sm font-black text-amber-400">빠른 선택 태그 관리</h2>
+        <p className="text-xs text-slate-500 font-bold mt-0.5">
+          태그에 문법 개념(소분류)을 미리 지정해두면, 원장님 화면의 &quot;문법 개념&quot; 단계에서 빠른 선택으로 불러와 쓸 수 있습니다.
+        </p>
+      </div>
+      <div className="p-5 space-y-4">
+        <div className="flex flex-wrap items-end gap-2 p-3 bg-slate-800/40 rounded-xl border border-slate-700">
+          <div>
+            <p className="text-[10px] font-black text-slate-500 mb-1">code (영문·숫자·_)</p>
+            <input value={newCode} onChange={e => setNewCode(e.target.value)} placeholder="school_exam"
+              className="px-2 py-1.5 bg-slate-700 border border-slate-600 rounded-lg text-white text-xs font-bold w-36 focus:outline-none" />
+          </div>
+          <div>
+            <p className="text-[10px] font-black text-slate-500 mb-1">이름</p>
+            <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="내신 핵심 문법"
+              className="px-2 py-1.5 bg-slate-700 border border-slate-600 rounded-lg text-white text-xs font-bold w-44 focus:outline-none" />
+          </div>
+          <button onClick={handleCreate} disabled={creating}
+            className="px-3 py-1.5 text-xs font-black bg-amber-600 hover:bg-amber-500 text-white rounded-lg disabled:opacity-50">
+            {creating ? '생성 중...' : '+ 태그 만들기'}
+          </button>
+          {createError && <span className="text-xs font-bold text-red-400">{createError}</span>}
+        </div>
+
+        {loading ? (
+          <p className="text-xs text-slate-500 font-bold text-center py-6">불러오는 중...</p>
+        ) : tags.length === 0 ? (
+          <p className="text-xs text-slate-500 font-bold text-center py-6">아직 등록된 태그가 없습니다.</p>
+        ) : (
+          <div className="space-y-2">
+            {tags.map(tag => {
+              const isEditingThis = editingTagId === tag.id;
+              return (
+                <div key={tag.id} className="bg-slate-800/40 border border-slate-700 rounded-xl px-4 py-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      {renamingId === tag.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <input value={renameValue} onChange={e => setRenameValue(e.target.value)}
+                            className="px-2 py-1 bg-slate-700 border border-slate-600 rounded-lg text-white text-sm font-black focus:outline-none" autoFocus />
+                          <button onClick={() => saveRename(tag.id)} className="text-xs font-black text-emerald-400 hover:text-emerald-300">저장</button>
+                          <button onClick={() => setRenamingId(null)} className="text-xs font-black text-slate-400 hover:text-slate-300">취소</button>
+                        </div>
+                      ) : (
+                        <p className="text-sm font-black text-white truncate">
+                          {tag.name} <span className="text-[10px] text-slate-500 font-bold">{tag.code}</span>
+                        </p>
+                      )}
+                      <p className="text-[11px] text-slate-500 font-bold mt-0.5">{tag.leafIds.length}개 개념 지정됨</p>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      {renamingId !== tag.id && (
+                        <button onClick={() => startRename(tag)} className="px-2.5 py-1 text-xs font-black bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-lg">이름 수정</button>
+                      )}
+                      <button onClick={() => isEditingThis ? setEditingTagId(null) : startEditAssign(tag)}
+                        className="px-2.5 py-1 text-xs font-black bg-amber-700/80 hover:bg-amber-600 text-white rounded-lg">
+                        {isEditingThis ? '닫기' : '개념 설정'}
+                      </button>
+                      <button onClick={() => handleDelete(tag.id)} disabled={deletingId === tag.id}
+                        className="px-2.5 py-1 text-xs font-black bg-red-900/60 hover:bg-red-800 text-red-200 rounded-lg disabled:opacity-50">
+                        삭제
+                      </button>
+                    </div>
+                  </div>
+
+                  {isEditingThis && (
+                    <div className="mt-3 pt-3 border-t border-slate-700 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-400">총 {draftLeafIds.size}개 개념 선택됨</span>
+                        <div className="flex items-center gap-2">
+                          <button onClick={saveAssign} disabled={savingAssign}
+                            className="px-3 py-1.5 text-xs font-black bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg disabled:opacity-50">
+                            {savingAssign ? '저장 중...' : '저장'}
+                          </button>
+                          <button onClick={() => setEditingTagId(null)} className="px-3 py-1.5 text-xs font-black bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-lg">취소</button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {categories.map(major => {
+                          const leaves = flattenGrammarLeaves(major.children);
+                          const count = leaves.filter(l => draftLeafIds.has(l.id)).length;
+                          return (
+                            <button key={major.id} onClick={() => setExpandedMajorId(prev => prev === major.id ? null : major.id)}
+                              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black border ${expandedMajorId === major.id ? 'bg-amber-600 text-white border-amber-600' : count > 0 ? 'bg-amber-900/30 text-amber-300 border-amber-700/60' : 'bg-slate-800 text-slate-400 border-slate-700'}`}>
+                              {major.name}
+                              {count > 0 && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/30">{count}/{leaves.length}</span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {expandedMajorId !== null && (() => {
+                        const activeMajor = categories.find(m => m.id === expandedMajorId);
+                        if (!activeMajor) return null;
+                        return (
+                          <div className="bg-slate-900 border border-slate-700 rounded-xl p-3 space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <p className="text-xs font-black text-slate-300">{activeMajor.name}</p>
+                              <div className="flex gap-2 text-[11px] font-black">
+                                <button onClick={() => setDraftLeafIds(prev => {
+                                  const next = new Set(prev);
+                                  for (const leaf of flattenGrammarLeaves(activeMajor.children)) next.add(leaf.id);
+                                  return next;
+                                })} className="text-amber-400 hover:text-amber-300">전체 선택</button>
+                                <button onClick={() => setDraftLeafIds(prev => {
+                                  const next = new Set(prev);
+                                  for (const leaf of flattenGrammarLeaves(activeMajor.children)) next.delete(leaf.id);
+                                  return next;
+                                })} className="text-slate-500 hover:text-slate-400">해제</button>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5">
+                              {activeMajor.children.map(medium => (
+                                <div key={medium.id}>
+                                  <p className="text-[11px] font-black text-slate-400 mb-1">{medium.name}</p>
+                                  <div className="flex flex-wrap gap-1">
+                                    {medium.children.map(leaf => {
+                                      const selected = draftLeafIds.has(leaf.id);
+                                      return (
+                                        <button key={leaf.id} onClick={() => toggleLeaf(leaf.id)}
+                                          className={`px-2 py-1 rounded-md text-[11px] font-bold border ${selected ? 'bg-amber-600 text-white border-amber-600' : 'bg-slate-800 text-slate-400 border-slate-700 hover:border-slate-600'}`}>
+                                          {leaf.name}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

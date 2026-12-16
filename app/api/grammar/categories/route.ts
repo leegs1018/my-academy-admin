@@ -48,7 +48,7 @@ export async function GET(request: NextRequest) {
     // 전체 유형 목록에서 빼는 식으로 계산한다(행이 아예 없는 조합은 기본 지원으로 간주).
     db.from('grammar_category_question_types').select('category_id, question_type').eq('is_supported', false),
     db.from('grammar_question_types').select('code, name, category, sort_order').order('sort_order'),
-    db.from('grammar_grade_profiles').select('code, name, vocab_level, sentence_criteria, sort_order').order('sort_order'),
+    db.from('grammar_grade_profiles').select('code, name, cefr_reference, recommended_min_words, recommended_max_words, sort_order').order('sort_order'),
     db.from('grammar_difficulty_profiles').select('code, name, sort_order').order('sort_order'),
   ]);
 
@@ -106,7 +106,10 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     categories: roots,
     questionTypes: (typeRowsRes.data ?? []).map(t => ({ code: t.code, name: t.name, category: t.category })),
-    gradeProfiles: (gradeRes.data ?? []).map(g => ({ code: g.code, name: g.name, vocabLevel: g.vocab_level, sentenceCriteria: g.sentence_criteria })),
+    gradeProfiles: (gradeRes.data ?? []).map(g => ({
+      code: g.code, name: g.name, cefrReference: g.cefr_reference,
+      recommendedMinWords: g.recommended_min_words, recommendedMaxWords: g.recommended_max_words,
+    })),
     difficultyProfiles: (diffRes.data ?? []).map(d => ({ code: d.code, name: d.name })),
   }, {
     headers: { 'Cache-Control': 'private, max-age=300' },

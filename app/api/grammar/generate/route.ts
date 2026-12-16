@@ -21,6 +21,88 @@ const REASONING_EFFORT = 'medium' as const;
 const REASONING_TOKEN_BUDGET = 4000;
 const MAX_CONCURRENT_BATCHES = 4;
 
+// 학습 수준(학년) 프로필은 어휘·문장 길이·구조·소재만 결정하고, 문법적 판단 난이도는
+// 별도의 난이도(하/중/상) 프로필이 담당한다 — 두 축이 섞이지 않도록 모든 학년 공통으로
+// 명시한다(GPT 피드백 기반 운영 기준).
+const GRADE_COMMON_RULES = [
+  '학습 수준은 출제 문장의 어휘, 문장 길이, 문장 구조, 소재 및 표현 수준을 결정하는 기준이다.',
+  '학습 수준을 기준으로 사용자가 선택한 문법 개념을 임의로 변경하거나 제외하지 않는다. 해당 학년에서 일반적으로 학습하지 않는 문법 개념이라도 사용자가 선택했다면 반드시 해당 개념을 출제한다.',
+  '학년별 문장 길이는 권장 범위이며 절대적인 최소·최대 제한이 아니다. 출제 개념과 문제 유형에 따라 자연스럽게 조정한다.',
+  '문장 길이, 어휘 수준 및 구조적 복잡성을 기계적으로 증가시키지 않는다.',
+  '선택된 문법 개념과 직접 관련되지 않은 문법 구조는 평가를 방해하지 않는 범위에서만 활용한다.',
+  '학습 수준과 문제 난이도를 독립적으로 적용한다. 학습 수준은 언어적 복잡성을 결정하고, 문제 난이도는 문법적 판단 과정, 정답 단서, 오답의 정교함 및 개념 응용 수준을 결정한다.',
+  '모든 문장은 문법적 정확성과 의미적 자연스러움을 갖추어야 한다. 단, 의도적으로 문법 오류를 포함하는 문제에서는 출제 의도에 해당하는 오류만 허용한다.',
+  '동일한 문제 세트에서 문장 구조, 어휘, 소재 및 표현이 지나치게 반복되지 않도록 한다.',
+  '선택지로 여러 예문을 제시하는 유형에서는 문장 길이와 어휘 수준이 정답을 추측하는 단서가 되지 않도록 한다.',
+  '학습 수준을 충족시키기 위해 출제 개념의 정확성, 정답의 유일성 또는 문장의 자연스러움을 희생하지 않는다.',
+];
+
+// 난이도(하/중/상)는 문법적 판단 과정·정답 단서의 직접성·오답의 정교함·개념 응용 수준을 결정하고,
+// 학습 수준이 정한 어휘·문장 범위 안에서만 조절한다 — 두 축이 충돌하지 않도록 공통 규칙으로 명시한다.
+const DIFFICULTY_COMMON_RULES = [
+  '난이도는 학습자의 문법적 판단 과정, 개념 응용 수준, 정답 단서의 직접성 및 오답의 정교함을 결정한다.',
+  '학습 수준은 어휘, 문장 길이, 문장 구조 및 표현 수준의 허용 범위를 결정한다. 난이도는 해당 범위 안에서 조절한다.',
+  '난이도가 높아지더라도 사용자가 선택한 문법 개념과 출제 범위를 변경하지 않는다.',
+  '심화 문법 개념을 난이도 하로 출제할 경우 해당 심화 개념의 기본 원리와 대표적인 적용 형태를 평가한다.',
+  '기초 문법 개념을 난이도 상으로 출제할 경우 해당 기초 개념의 정교한 적용과 유사 표현의 구별 능력을 평가한다.',
+  '문장 길이, 어휘 난이도, 수식어의 개수만으로 문제의 난이도를 결정하지 않는다.',
+  '모든 난이도에서 객관식 문항의 정답은 하나로 명확하게 결정되어야 한다. 주관식 및 서술형은 문법적으로 타당하고 제시 조건을 충족하는 복수의 답안을 허용할 수 있다.',
+  '의도된 문법 오류 이외의 문법적 오류, 의미적 부자연스러움 및 모호한 표현을 포함하지 않는다.',
+  '문법 개념별 출제 규칙과 문제 유형별 필수 조건을 준수한다. 난이도 조절을 위해 해당 규칙을 위반하지 않는다.',
+  '모든 문항이 동일한 난이도 구현 방식을 반복하지 않도록 한다. 문법 개념과 문제 유형에 적합한 다양한 판단 구조를 활용한다.',
+  '학습 수준과 난이도 조건을 충족하기 어렵다면 출제 개념의 정확성, 정답의 타당성 및 문장의 자연스러움을 우선한다.',
+];
+
+// Layer 0 — 전체 문법 공통 출제 원칙. 학년/난이도와 달리 축이 하나뿐이므로 선택지 없이
+// 모든 문법 문제 생성·검증에 항상 적용한다(GPT 피드백 "문법 개념별 상세 출제 프롬프트 구축" 기준).
+const GRAMMAR_COMMON_RULES = `[전체 문법 공통 출제 원칙]
+1. 출제 개념의 정확성
+- 각 문항은 지정된 문법 개념을 핵심 평가 대상으로 삼아야 한다.
+- 지정된 문법 개념의 정의, 핵심 구조, 출제 범위 및 상세 출제 규칙을 준수한다.
+- 해당 문법 개념이 문장에 포함되어 있다는 이유만으로 출제 목적을 충족했다고 판단하지 않는다.
+- 학습자가 해당 문법 개념을 이해하고 적용해야 정답을 판단할 수 있도록 구성한다.
+- 지정된 문법 개념을 다른 문법 개념으로 임의 변경하지 않는다.
+2. 문법적 정확성
+- 표준 현대 영어에서 문법적으로 타당하고 자연스러운 표현을 사용한다.
+- 의도적으로 문법 오류를 포함하는 문제에서는 지정된 문법 개념과 관련된 오류만 포함한다.
+- 출제 대상과 무관한 문법 오류를 포함하지 않는다.
+- 실제로 존재하지 않는 문법 규칙이나 예외를 만들어내지 않는다.
+- 문체, 격식, 사용 빈도 및 영국식·미국식 영어의 차이를 절대적인 문법 오류로 처리하지 않는다.
+3. 출제 범위 준수
+- 선택된 문법 개념의 형태, 기능, 의미, 적용 조건 및 사용상의 제한을 평가한다.
+- 관련 문법 개념은 비교 및 오답 구성에 활용할 수 있으나 지정된 출제 개념을 대체해서는 안 된다.
+- 난이도를 높이기 위해 선택하지 않은 심화 문법 개념을 주된 평가 대상으로 삼지 않는다.
+- 개념별 출제 제한 사항을 반드시 준수한다.
+4. 정답의 유일성과 타당성
+- 객관식 문제의 정답은 반드시 하나로 명확하게 결정되어야 한다.
+- 모든 오답에는 구체적이고 객관적인 배제 근거가 존재해야 한다.
+- 문법적으로 허용되는 대체 표현을 오답으로 처리하지 않는다.
+- 주관식 및 서술형에서는 문법적으로 타당하고 제시된 조건을 충족하는 다양한 답안을 허용할 수 있다.
+5. 문장 및 문맥 구성
+- 지정된 학습 수준의 어휘, 문장 길이 및 문장 구조 기준을 준수한다.
+- 정답 판단에 필요한 정보가 충분히 제공되어야 한다.
+- 정보 부족이나 문맥의 모호함을 난이도 상승 수단으로 사용하지 않는다.
+6. 오답 구성
+- 해당 문법 개념에서 실제로 발생할 수 있는 학습 오류를 활용한다.
+- 철자 오류, 무관한 어휘 오류 및 지나치게 부자연스러운 표현을 주요 오답으로 사용하지 않는다.
+- 선택지의 길이, 형태 및 표현 방식이 정답을 추측하는 단서가 되지 않도록 한다.
+7. 난이도 적용
+- 난이도가 높아지더라도 지정된 문법 개념의 범위를 벗어나지 않는다.
+- 기초 문법 개념을 난이도 상으로 출제할 경우 정교한 적용과 유사 표현의 구별 능력을 평가한다.
+- 심화 문법 개념을 난이도 하로 출제할 경우 기본적인 적용 원리를 평가한다.
+8. 문항 다양성
+- 동일한 문법 개념의 여러 문항은 소재, 어휘, 문장 구조 및 판단 방식이 다양해야 한다.
+- 주어·목적어·동사만 교체한 유사 문항을 반복 생성하지 않으며, 대표 예문을 그대로 복제하지 않는다.
+- 객관식 정답 위치가 특정 번호에 편중되지 않도록 한다.
+9. 해설 작성
+- 정답의 구체적인 문법적 근거를 한국어로 설명한다.
+- 객관식에서는 오답이 적절하지 않은 이유를 설명한다.
+- 문법적으로 가능하지만 해당 문맥에서 적절하지 않은 표현은 그 차이를 명확하게 설명한다.
+10. 출제 우선순위
+문법적 정확성, 정답의 타당성, 출제 개념의 일치 및 문제 유형의 필수 조건을 최우선으로 한다.
+학습 수준, 난이도 및 문항 다양성을 충족하기 위해 위 조건을 위반해서는 안 된다.
+모든 조건을 충족하는 문항을 생성하기 어렵다면 잘못된 문항을 반환하지 말고 생성 실패로 처리한다.`;
+
 interface GenerateBody {
   requestId: string;
   categoryIds: number[];
@@ -123,58 +205,142 @@ function validateShape(questionType: string, q: Record<string, unknown>): string
   }
 }
 
+interface ConceptRule {
+  definition: string | null; target_forms: unknown; learning_objectives: unknown; concept_scope: unknown;
+  generation_conditions: unknown; allowed_patterns: unknown; judgment_rules: unknown; forbidden_patterns: unknown;
+  distractor_rules: unknown; common_errors: unknown; confusing_concepts: unknown;
+  difficulty_guidelines: unknown; restrictions: unknown; validation_conditions: unknown;
+  examples: unknown; explanation_rules: unknown; version?: number | null;
+}
+
 function buildPrompt(params: {
-  gradeProfile: { name: string; vocab_level: string | null; sentence_criteria: string | null };
-  difficultyProfile: { name: string; judgment_criteria: string | null; clue_criteria: string | null; distractor_criteria: string | null; structure_criteria: string | null; concept_scope: string | null };
-  typeRow: { name: string; output_schema: unknown; common_generation_rules: unknown; common_validation_rules: unknown };
+  gradeProfile: {
+    name: string; cefr_reference: string | null; recommended_min_words: number | null; recommended_max_words: number | null;
+    vocabulary_rules: string | null; sentence_structure_rules: string | null; topic_rules: string | null; restrictions: string | null;
+  };
+  difficultyProfile: {
+    code: string; name: string; purpose: string | null; judgment_criteria: string | null; clue_criteria: string | null;
+    distractor_criteria: string | null; structure_criteria: string | null; concept_scope: string | null;
+    type_application: string | null; restrictions: string | null;
+  };
+  typeRow: { name: string; category: string; output_schema: unknown; common_generation_rules: unknown; common_validation_rules: unknown };
   batchSlots: Slot[];
-  conceptRuleByCategory: Record<number, {
-    definition: string | null; target_forms: unknown; generation_conditions: unknown;
-    allowed_patterns: unknown; forbidden_patterns: unknown; common_errors: unknown; confusing_concepts: unknown;
-  }>;
+  conceptRuleByCategory: Record<number, ConceptRule>;
   categoryNameById: Record<number, string>;
+  majorNameByCategoryId: Record<number, string>;
+  majorRulesByName: Record<string, unknown>;
+  mediumNameByCategoryId: Record<number, string>;
+  mediumRulesByName: Record<string, unknown>;
   extraRuleByComboKey: Record<string, { extra_generation_rules: unknown; extra_distractor_rules: unknown; model_answer_rules: unknown }>;
 }): string {
-  const { gradeProfile, difficultyProfile, typeRow, batchSlots, conceptRuleByCategory, categoryNameById, extraRuleByComboKey } = params;
+  const {
+    gradeProfile, difficultyProfile, typeRow, batchSlots, conceptRuleByCategory, categoryNameById,
+    majorNameByCategoryId, majorRulesByName, mediumNameByCategoryId, mediumRulesByName, extraRuleByComboKey,
+  } = params;
 
-  const conceptsSection = batchSlots.map((s, i) => {
-    const rule = conceptRuleByCategory[s.categoryId];
-    const extra = extraRuleByComboKey[`${s.categoryId}:${s.questionType}`];
+  // 배치 내 동일 개념이 여러 문항에 걸쳐 반복되더라도 개념/대분류/중분류 공통 규칙은 한 번만
+  // 삽입한다(동일 규칙 중복 삽입 금지) — 문항별로는 어떤 개념이 배정되었는지만 짧게 안내한다.
+  const uniqueCategoryIds = [...new Set(batchSlots.map(s => s.categoryId))];
+  const isChoiceType = typeRow.category === 'choice';
+  const type = batchSlots[0]?.questionType;
+
+  const ruleListText = (rules: unknown): string | null => {
+    if (!Array.isArray(rules) || rules.length === 0) return null;
+    return rules.map((r, i) => `${i + 1}. ${r}`).join('\n');
+  };
+
+  const majorBlocks = [...new Set(uniqueCategoryIds.map(id => majorNameByCategoryId[id]).filter((n): n is string => !!n))]
+    .map(name => {
+      const text = ruleListText(majorRulesByName[name]);
+      return text ? `[대분류 공통 규칙: ${name}]\n${text}` : null;
+    }).filter(Boolean).join('\n\n');
+
+  const mediumBlocks = [...new Set(uniqueCategoryIds.map(id => mediumNameByCategoryId[id]).filter((n): n is string => !!n))]
+    .map(name => {
+      const text = ruleListText(mediumRulesByName[name]);
+      return text ? `[중분류 공통 규칙: ${name}]\n${text}` : null;
+    }).filter(Boolean).join('\n\n');
+
+  const conceptBlocks = uniqueCategoryIds.map(categoryId => {
+    const rule = conceptRuleByCategory[categoryId];
+    const extra = extraRuleByComboKey[`${categoryId}:${type}`];
+    const diffGuide = (rule?.difficulty_guidelines as Record<string, unknown> | null)?.[difficultyProfile.code];
+    const firstExample = (rule?.examples as { correct?: { sentence: string }[] } | null)?.correct?.[0];
     const lines = [
-      `[${i + 1}번 문항] 문법 개념: ${categoryNameById[s.categoryId] ?? s.categoryId}`,
+      `[문법 개념: ${categoryNameById[categoryId] ?? categoryId}]`,
       rule?.definition ? `정의: ${rule.definition}` : null,
-      rule?.target_forms ? `목표 형태: ${JSON.stringify(rule.target_forms)}` : null,
-      rule?.generation_conditions ? `출제 조건: ${JSON.stringify(rule.generation_conditions)}` : null,
+      rule?.target_forms ? `핵심 문법 구조: ${JSON.stringify(rule.target_forms)}` : null,
+      rule?.learning_objectives ? `평가 목표: ${JSON.stringify(rule.learning_objectives)}` : null,
+      rule?.concept_scope ? `출제 범위: ${JSON.stringify(rule.concept_scope)}` : null,
+      rule?.generation_conditions ? `출제 규칙: ${JSON.stringify(rule.generation_conditions)}` : null,
       rule?.allowed_patterns ? `허용 패턴: ${JSON.stringify(rule.allowed_patterns)}` : null,
+      rule?.judgment_rules ? `정답 판단 기준: ${JSON.stringify(rule.judgment_rules)}` : null,
       rule?.forbidden_patterns ? `금지 패턴: ${JSON.stringify(rule.forbidden_patterns)}` : null,
+      (isChoiceType && rule?.distractor_rules) ? `오답 구성 규칙: ${JSON.stringify(rule.distractor_rules)}` : null,
       rule?.common_errors ? `자주 발생하는 오류: ${JSON.stringify(rule.common_errors)}` : null,
-      rule?.confusing_concepts ? `혼동하기 쉬운 개념(오답 구성에 활용): ${JSON.stringify(rule.confusing_concepts)}` : null,
-      extra?.extra_generation_rules ? `추가 출제 규칙: ${JSON.stringify(extra.extra_generation_rules)}` : null,
-      extra?.extra_distractor_rules ? `추가 오답 구성 규칙: ${JSON.stringify(extra.extra_distractor_rules)}` : null,
+      rule?.confusing_concepts ? `혼동하기 쉬운 개념(오답 구성에 활용 가능, 출제 대상 대체 금지): ${JSON.stringify(rule.confusing_concepts)}` : null,
+      rule?.restrictions ? `출제 제한 사항: ${JSON.stringify(rule.restrictions)}` : null,
+      rule?.explanation_rules ? `해설 작성 기준: ${JSON.stringify(rule.explanation_rules)}` : null,
+      diffGuide ? `이 개념의 난이도(${difficultyProfile.name}) 적용 기준: ${JSON.stringify(diffGuide)}` : null,
+      firstExample ? `참고용 예문(그대로 반복 금지, 변형하여 활용): ${firstExample.sentence}` : null,
+      extra?.extra_generation_rules ? `추가 출제 규칙(이 문제 유형 전용): ${JSON.stringify(extra.extra_generation_rules)}` : null,
+      extra?.extra_distractor_rules ? `추가 오답 구성 규칙(이 문제 유형 전용): ${JSON.stringify(extra.extra_distractor_rules)}` : null,
     ].filter(Boolean).join('\n');
     return lines;
   }).join('\n\n');
 
+  const assignmentList = batchSlots.map((s, i) => `${i + 1}번 문항 → 개념: ${categoryNameById[s.categoryId] ?? s.categoryId}`).join('\n');
+
   return `당신은 한국 영어 내신/수능 대비 문법 문제를 출제하는 전문가입니다.
 
+${GRAMMAR_COMMON_RULES}
+
 [학습 수준: ${gradeProfile.name}]
-어휘 수준: ${gradeProfile.vocab_level ?? ''}
-문장 기준: ${gradeProfile.sentence_criteria ?? ''}
+CEFR 참고 수준: ${gradeProfile.cefr_reference ?? ''}
+권장 문장 길이: ${gradeProfile.recommended_min_words ?? ''}~${gradeProfile.recommended_max_words ?? ''}단어 내외 (강제 제한이 아닌 목표 범위)
+어휘 수준:
+${gradeProfile.vocabulary_rules ?? ''}
+문장 구조:
+${gradeProfile.sentence_structure_rules ?? ''}
+소재 및 문맥:
+${gradeProfile.topic_rules ?? ''}
+출제 제한:
+${gradeProfile.restrictions ?? ''}
+
+[학습 수준 공통 적용 규칙]
+${GRADE_COMMON_RULES.map((r, i) => `${i + 1}. ${r}`).join('\n')}
 
 [난이도: ${difficultyProfile.name}]
-판단 기준: ${difficultyProfile.judgment_criteria ?? ''}
-단서 기준: ${difficultyProfile.clue_criteria ?? ''}
-오답 구성 기준: ${difficultyProfile.distractor_criteria ?? ''}
-문장 구조 기준: ${difficultyProfile.structure_criteria ?? ''}
-출제 개념 범위: ${difficultyProfile.concept_scope ?? ''}
+출제 목적:
+${difficultyProfile.purpose ?? ''}
+문법적 판단 기준:
+${difficultyProfile.judgment_criteria ?? ''}
+정답 단서:
+${difficultyProfile.clue_criteria ?? ''}
+오답 구성:
+${difficultyProfile.distractor_criteria ?? ''}
+문장 구조:
+${difficultyProfile.structure_criteria ?? ''}
+출제 개념 범위:
+${difficultyProfile.concept_scope ?? ''}
+문제 유형별 적용:
+${difficultyProfile.type_application ?? ''}
+출제 제한:
+${difficultyProfile.restrictions ?? ''}
+
+[난이도 공통 적용 규칙]
+${DIFFICULTY_COMMON_RULES.map((r, i) => `${i + 1}. ${r}`).join('\n')}
 
 [문제 유형: ${typeRow.name}]
 반드시 지켜야 하는 규칙(절대 어기면 안 됨): ${JSON.stringify(typeRow.common_validation_rules)}
 공통 출제 규칙: ${JSON.stringify(typeRow.common_generation_rules)}
 출력 JSON 스키마(각 문항은 이 필드를 모두 포함): ${JSON.stringify(typeRow.output_schema)}
+${majorBlocks ? `\n${majorBlocks}\n` : ''}${mediumBlocks ? `\n${mediumBlocks}\n` : ''}
+[문법 개념 상세 규칙]
+${conceptBlocks}
 
-[문항별 개념 정보]
-${conceptsSection}
+[문항 배정]
+${assignmentList}
 
 아래 ${batchSlots.length}개 문항을 요청 순서 그대로 생성하세요. 각 문항은 위 "출력 JSON 스키마"의 필드를 모두 포함해야 합니다.
 instruction(문제 지시문), explanation(해설), grammar_point(출제 포인트)도 함께 작성하세요.
@@ -205,7 +371,7 @@ export async function POST(request: NextRequest) {
   // 1) 개념 유효성 검증 — is_generatable && is_active인 것만 허용
   const { data: catRows } = await db
     .from('grammar_categories')
-    .select('id, name')
+    .select('id, name, parent_id')
     .in('id', body.categoryIds)
     .eq('is_generatable', true)
     .eq('is_active', true);
@@ -215,9 +381,43 @@ export async function POST(request: NextRequest) {
   const validCategoryIdSet = new Set((catRows ?? []).map(c => c.id));
   const validCategoryIds = body.categoryIds.filter(id => validCategoryIdSet.has(id));
   const categoryNameById: Record<number, string> = {};
-  for (const c of catRows ?? []) categoryNameById[c.id] = c.name;
+  const leafParentId: Record<number, number | null> = {};
+  for (const c of catRows ?? []) { categoryNameById[c.id] = c.name; leafParentId[c.id] = c.parent_id; }
   if (validCategoryIds.length === 0) {
     return NextResponse.json({ error: '선택한 문법 개념이 유효하지 않습니다.' }, { status: 400 });
+  }
+
+  // Layer1(대분류)/Layer "중분류" 공통 규칙 — 리프의 parent 체인을 2단계(중분류→대분류)만
+  // 조회하면 된다(깊이가 항상 3으로 고정이므로).
+  const mediumIds = [...new Set(validCategoryIds.map(id => leafParentId[id]).filter((v): v is number => v != null))];
+  const { data: mediumCatRows } = mediumIds.length > 0
+    ? await db.from('grammar_categories').select('id, name, parent_id, common_rules').in('id', mediumIds)
+    : { data: [] as { id: number; name: string; parent_id: number | null; common_rules: unknown }[] };
+  const mediumById: Record<number, { name: string; parent_id: number | null; common_rules: unknown }> = {};
+  for (const m of mediumCatRows ?? []) mediumById[m.id] = m;
+  const majorIds = [...new Set((mediumCatRows ?? []).map(m => m.parent_id).filter((v): v is number => v != null))];
+  const { data: majorCatRows } = majorIds.length > 0
+    ? await db.from('grammar_categories').select('id, name, common_rules').in('id', majorIds)
+    : { data: [] as { id: number; name: string; common_rules: unknown }[] };
+  const majorById: Record<number, { name: string; common_rules: unknown }> = {};
+  for (const mj of majorCatRows ?? []) majorById[mj.id] = mj;
+
+  const majorNameByCategoryId: Record<number, string> = {};
+  const majorRulesByName: Record<string, unknown> = {};
+  const mediumNameByCategoryId: Record<number, string> = {};
+  const mediumRulesByName: Record<string, unknown> = {};
+  for (const leafId of validCategoryIds) {
+    const mediumId = leafParentId[leafId];
+    const medium = mediumId != null ? mediumById[mediumId] : undefined;
+    if (medium) {
+      mediumNameByCategoryId[leafId] = medium.name;
+      mediumRulesByName[medium.name] = medium.common_rules;
+      const major = medium.parent_id != null ? majorById[medium.parent_id] : undefined;
+      if (major) {
+        majorNameByCategoryId[leafId] = major.name;
+        majorRulesByName[major.name] = major.common_rules;
+      }
+    }
   }
 
   // 2) 유형/학년/난이도 프로필 검증
@@ -370,6 +570,10 @@ export async function POST(request: NextRequest) {
         batchSlots: remaining,
         conceptRuleByCategory,
         categoryNameById,
+        majorNameByCategoryId,
+        majorRulesByName,
+        mediumNameByCategoryId,
+        mediumRulesByName,
         extraRuleByComboKey,
       });
       try {
@@ -443,10 +647,48 @@ export async function POST(request: NextRequest) {
     for (let i = 0; i < arr.length; i += batchSize) {
       const chunk = arr.slice(i, i + batchSize);
       const questions = chunk.map(s => resultsBySlotId[s.questionId]);
+
+      // 검증 AI는 생성 AI와 다른 필드 집합을 받는다(GPT 피드백의 "생성/검증 필드 분리" 기준) —
+      // judgment_rules/restrictions/validation_conditions 중심, distractor_rules/examples 등은 제외.
+      // 동일 개념이 여러 문항에 걸쳐 있어도 규칙은 한 번만 제시한다.
+      const uniqueCatIdsInChunk = [...new Set(chunk.map(s => s.categoryId))];
+      const conceptValidationBlocks = uniqueCatIdsInChunk.map(categoryId => {
+        const rule = conceptRuleByCategory[categoryId];
+        const diffGuide = (rule?.difficulty_guidelines as Record<string, unknown> | null)?.[body.difficulty];
+        const lines = [
+          `[문법 개념: ${categoryNameById[categoryId] ?? categoryId}]`,
+          rule?.definition ? `정의: ${rule.definition}` : null,
+          rule?.target_forms ? `핵심 문법 구조: ${JSON.stringify(rule.target_forms)}` : null,
+          rule?.learning_objectives ? `평가 목표: ${JSON.stringify(rule.learning_objectives)}` : null,
+          rule?.concept_scope ? `출제 범위: ${JSON.stringify(rule.concept_scope)}` : null,
+          rule?.judgment_rules ? `정답 판단 기준: ${JSON.stringify(rule.judgment_rules)}` : null,
+          rule?.confusing_concepts ? `혼동 개념(출제 대상이 바뀌지 않았는지 확인용): ${JSON.stringify(rule.confusing_concepts)}` : null,
+          rule?.restrictions ? `출제 제한 사항: ${JSON.stringify(rule.restrictions)}` : null,
+          rule?.validation_conditions ? `개념별 검증 조건: ${JSON.stringify(rule.validation_conditions)}` : null,
+          rule?.explanation_rules ? `해설 작성 기준(해설 검증용): ${JSON.stringify(rule.explanation_rules)}` : null,
+          diffGuide ? `이 개념의 난이도(${body.difficulty}) 적용 기준: ${JSON.stringify(diffGuide)}` : null,
+        ].filter(Boolean).join('\n');
+        return lines;
+      }).join('\n\n');
+
+      const majorValidationBlocks = [...new Set(uniqueCatIdsInChunk.map(id => majorNameByCategoryId[id]).filter((n): n is string => !!n))]
+        .map(name => {
+          const rules = majorRulesByName[name];
+          if (!Array.isArray(rules) || rules.length === 0) return null;
+          return `[대분류 공통 규칙: ${name}]\n${rules.map((r, i2) => `${i2 + 1}. ${r}`).join('\n')}`;
+        }).filter(Boolean).join('\n\n');
+
+      const validationAssignmentList = chunk.map((s, i2) => `${i2}번 문항 → 개념: ${categoryNameById[s.categoryId] ?? s.categoryId}`).join('\n');
+
       const validationPrompt = `다음은 "${typeRow?.name}" 유형으로 생성된 문법 문제들이다. 각 문항에 대해 아래를 확인하라.
 1) 반드시 지켜야 하는 규칙 위반 여부: ${JSON.stringify(typeRow?.common_validation_rules)}
-2) 개념별 검증 조건: ${JSON.stringify(chunk.map(s => conceptRuleByCategory[s.categoryId]?.validation_conditions ?? []))}
-3) 복수 정답 가능성, 문법 오류, 출제 개념과의 불일치 여부
+${majorValidationBlocks ? `2) 대분류 공통 규칙 위반 여부:\n${majorValidationBlocks}\n\n` : ''}3) 개념별 상세 규칙 및 검증 조건 충족 여부:
+${conceptValidationBlocks}
+
+4) 문항 배정(각 문항이 어떤 개념에 대한 것인지):
+${validationAssignmentList}
+
+5) 복수 정답 가능성, 문법 오류, 출제 개념과의 불일치 여부
 
 문항: ${JSON.stringify(questions)}
 
