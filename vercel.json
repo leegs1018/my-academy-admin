@@ -1,0 +1,5 @@
+{
+  "crons": [
+    { "path": "/api/grammar/jobs/reconcile", "schedule": "*/10 * * * *" }
+  ]
+}

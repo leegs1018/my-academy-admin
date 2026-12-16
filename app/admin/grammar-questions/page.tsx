@@ -513,11 +513,14 @@ export default function GrammarQuestionsPage() {
   const [resultError, setResultError] = useState<string | null>(null);
   const [revealedAnswers, setRevealedAnswers] = useState<Set<string>>(new Set());
   const [pdfLoading, setPdfLoading] = useState<false | '문제' | '답안'>(false);
-  const [saving, setSaving] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'done' | 'error'>('idle');
+  const [saveErrorMsg, setSaveErrorMsg] = useState('');
   const [pdfTitle, setPdfTitle] = useState('');
 
   const [historyList, setHistoryList] = useState<HistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyDate, setHistoryDate] = useState('');
+  const [historyQuery, setHistoryQuery] = useState('');
 
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -556,15 +559,18 @@ export default function GrammarQuestionsPage() {
     setConBalance(data?.points ?? 0);
   }, []);
 
-  const loadHistory = useCallback(async () => {
+  const loadHistory = useCallback(async (date = historyDate, q = historyQuery) => {
     setHistoryLoading(true);
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) { setHistoryLoading(false); return; }
-    const res = await fetch('/api/grammar/history', { headers: { Authorization: `Bearer ${session.access_token}` } });
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    if (q) params.set('q', q);
+    const res = await fetch(`/api/grammar/history?${params.toString()}`, { headers: { Authorization: `Bearer ${session.access_token}` } });
     const json = await res.json() as { history?: HistoryItem[] };
     setHistoryList(json.history ?? []);
     setHistoryLoading(false);
-  }, []);
+  }, [historyDate, historyQuery]);
 
   useEffect(() => { loadBootstrap(); loadPricing(); }, [loadBootstrap, loadPricing]);
   useEffect(() => {
@@ -758,6 +764,59 @@ export default function GrammarQuestionsPage() {
 
   // ─── 생성 ─────────────────────────────────────────────────────────────
 
+  // 다른 문제 생성 페이지(지문분석/워크북/실전변형문제)와 동일하게, 생성 직후 원장님이
+  // 따로 "이력에 저장" 버튼을 누르지 않아도 자동으로 PDF를 만들어 이력에 저장한다.
+  // 실패 시 최대 2회 재시도하고, 그래도 실패하면 수동 재시도 버튼을 보여준다(CON 재차감 없음).
+  const autoSaveGrammarHistory = useCallback(async (
+    questions: GrammarQuestion[], jobId: string, categoryIds: number[], gradeArg: string, difficultyArg: string,
+    questionTypes: string[], attempt = 0
+  ): Promise<void> => {
+    const fail = async (msg: string) => {
+      if (attempt < 2) {
+        await new Promise(r => setTimeout(r, 1500));
+        return autoSaveGrammarHistory(questions, jobId, categoryIds, gradeArg, difficultyArg, questionTypes, attempt + 1);
+      }
+      setSaveStatus('error');
+      setSaveErrorMsg(msg);
+    };
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return fail('로그인 세션 없음');
+
+      const [qBlob, aBlob] = await Promise.all([
+        generateGrammarPdfBlob(questions, '', 'question'),
+        generateGrammarPdfBlob(questions, '', 'answer'),
+      ]);
+      if (!qBlob) return fail('PDF 생성 실패');
+
+      const urlRes = await fetch('/api/grammar/upload-urls', { method: 'POST', headers: { Authorization: `Bearer ${session.access_token}` } });
+      const urlJson = await urlRes.json() as { question?: { path: string; token: string }; answer?: { path: string; token: string } | null; error?: string };
+      if (!urlRes.ok || !urlJson.question) return fail(urlJson.error || '업로드 URL 발급 실패');
+
+      const { error: upErr } = await supabase.storage.from('pdf-history').uploadToSignedUrl(urlJson.question.path, urlJson.question.token, qBlob, { contentType: 'application/pdf' });
+      if (upErr) return fail(`PDF 업로드 실패: ${upErr.message}`);
+      if (urlJson.answer && aBlob) {
+        await supabase.storage.from('pdf-history').uploadToSignedUrl(urlJson.answer.path, urlJson.answer.token, aBlob, { contentType: 'application/pdf' });
+      }
+
+      const saveRes = await fetch('/api/save-grammar-history', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({
+          jobId, questionPdfPath: urlJson.question.path, answerPdfPath: urlJson.answer?.path ?? null,
+          title: null, categoryIds, grade: gradeArg, difficulty: difficultyArg, questionTypes,
+        }),
+      });
+      if (!saveRes.ok) {
+        const j = await saveRes.json().catch(() => ({})) as { error?: string };
+        return fail(j.error || '저장 실패');
+      }
+      setSaveStatus('done');
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : '네트워크 오류');
+    }
+  }, []);
+
   const handleGenerate = useCallback(async () => {
     if (!allocationPreview.result || !questionCount) return;
     const { data: { session } } = await supabase.auth.getSession();
@@ -767,6 +826,7 @@ export default function GrammarQuestionsPage() {
     setResultError(null);
     setResultQuestions([]);
     setResultSummary(null);
+    setSaveStatus('idle');
     setGenerating(true);
     setProgressPercent(0);
     setCurrentJobId(requestId);
@@ -799,21 +859,27 @@ export default function GrammarQuestionsPage() {
         return;
       }
       setProgressPercent(100);
-      setResultQuestions(json.questions ?? []);
+      const questions = json.questions ?? [];
+      setResultQuestions(questions);
       setResultSummary({
         generatedCount: json.generatedCount ?? 0, failedCount: json.failedCount ?? 0,
         refundAmount: json.refundAmount ?? 0, coverageNote: json.coverageNote ?? null,
       });
-      setCurrentJobId(json.jobId ?? requestId);
+      const jobId = json.jobId ?? requestId;
+      setCurrentJobId(jobId);
       notifyConBalanceChanged();
       fetchConBalance();
+      if (questions.length > 0) {
+        setSaveStatus('saving');
+        autoSaveGrammarHistory(questions, jobId, [...selectedLeafIds], grade, difficulty, [...selectedTypes]);
+      }
     } catch (e) {
       setResultError(e instanceof Error ? e.message : '생성 중 오류가 발생했습니다.');
     } finally {
       setGenerating(false);
       if (pollTimerRef.current) { clearInterval(pollTimerRef.current); pollTimerRef.current = null; }
     }
-  }, [allocationPreview, questionCount, conceptOrder, grade, difficulty, selectedTypes, conBalance, fetchConBalance]);
+  }, [allocationPreview, questionCount, conceptOrder, grade, difficulty, selectedTypes, conBalance, fetchConBalance, selectedLeafIds, autoSaveGrammarHistory]);
 
   const handleDownloadPdf = useCallback(async (kind: 'question' | 'answer') => {
     if (resultQuestions.length === 0) return;
@@ -829,49 +895,10 @@ export default function GrammarQuestionsPage() {
     }
   }, [resultQuestions, pdfTitle]);
 
-  const handleSaveHistory = useCallback(async () => {
-    if (!currentJobId || resultQuestions.length === 0) return;
-    setSaving(true);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const [qBlob, aBlob] = await Promise.all([
-        generateGrammarPdfBlob(resultQuestions, pdfTitle, 'question'),
-        generateGrammarPdfBlob(resultQuestions, pdfTitle, 'answer'),
-      ]);
-      if (!qBlob) { alert('PDF 생성에 실패했습니다.'); return; }
-
-      const urlRes = await fetch('/api/grammar/upload-urls', { method: 'POST', headers: { Authorization: `Bearer ${session.access_token}` } });
-      const urlJson = await urlRes.json() as { question?: { path: string; token: string }; answer?: { path: string; token: string } | null; error?: string };
-      if (!urlRes.ok || !urlJson.question) { alert(urlJson.error || '업로드 URL 발급에 실패했습니다.'); return; }
-
-      const { error: upErr } = await supabase.storage.from('pdf-history').uploadToSignedUrl(urlJson.question.path, urlJson.question.token, qBlob, { contentType: 'application/pdf' });
-      if (upErr) { alert(`PDF 업로드 실패: ${upErr.message}`); return; }
-      if (urlJson.answer && aBlob) {
-        await supabase.storage.from('pdf-history').uploadToSignedUrl(urlJson.answer.path, urlJson.answer.token, aBlob, { contentType: 'application/pdf' });
-      }
-
-      const saveRes = await fetch('/api/save-grammar-history', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-        body: JSON.stringify({
-          jobId: currentJobId, questionPdfPath: urlJson.question.path, answerPdfPath: urlJson.answer?.path ?? null,
-          title: pdfTitle || null, categoryIds: [...selectedLeafIds], grade, difficulty, questionTypes: [...selectedTypes],
-        }),
-      });
-      if (!saveRes.ok) { const j = await saveRes.json().catch(() => ({})) as { error?: string }; alert(j.error || '저장에 실패했습니다.'); return; }
-      alert('저장 완료! 생성 이력에서 확인하실 수 있습니다.');
-    } catch (e) {
-      alert(e instanceof Error ? e.message : '저장 중 오류가 발생했습니다.');
-    } finally {
-      setSaving(false);
-    }
-  }, [currentJobId, resultQuestions, pdfTitle, selectedLeafIds, grade, difficulty, selectedTypes]);
-
   const resetWizard = () => {
     setStep(1); setSelectedLeafIds(new Set()); setGrade(''); setDifficulty('');
     setSelectedTypes(new Set()); setQuestionCount(20); setResultQuestions([]); setResultSummary(null);
-    setResultError(null); setCurrentJobId(null); setPdfTitle('');
+    setResultError(null); setCurrentJobId(null); setPdfTitle(''); setSaveStatus('idle');
   };
 
   if (accessDenied) {
@@ -904,41 +931,91 @@ export default function GrammarQuestionsPage() {
       </div>
 
       {activeTab === 'history' ? (
-        <div className="space-y-3">
+        <div className="space-y-4">
+          <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-xs font-bold text-amber-700">
+            생성 이력은 생성일로부터 30일 후 자동 삭제됩니다.
+          </div>
+
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex flex-wrap gap-3 items-end">
+            <div className="flex flex-col gap-1">
+              <label className="text-xs font-black text-slate-500">날짜</label>
+              <input type="date" value={historyDate} onChange={e => setHistoryDate(e.target.value)}
+                className="px-3 py-2 border border-gray-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+            </div>
+            <div className="flex flex-col gap-1 flex-1 min-w-[180px]">
+              <label className="text-xs font-black text-slate-500">문법 개념 검색</label>
+              <input type="text" value={historyQuery} onChange={e => setHistoryQuery(e.target.value)}
+                onKeyDown={e => e.key === 'Enter' && loadHistory(historyDate, historyQuery)}
+                placeholder="예: 관계대명사, 분사구문..."
+                className="px-3 py-2 border border-gray-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+            </div>
+            <button onClick={() => loadHistory(historyDate, historyQuery)} disabled={historyLoading}
+              className="px-4 py-2 bg-indigo-600 text-white text-sm font-black rounded-xl hover:bg-indigo-700 transition-all disabled:opacity-50">🔍 검색</button>
+            {(historyDate || historyQuery) && (
+              <button onClick={() => { setHistoryDate(''); setHistoryQuery(''); loadHistory('', ''); }}
+                className="px-4 py-2 bg-gray-100 text-gray-600 text-sm font-black rounded-xl hover:bg-gray-200 transition-all">초기화</button>
+            )}
+          </div>
+
           {historyLoading ? (
-            <p className="text-slate-400 text-sm font-bold text-center py-8">불러오는 중...</p>
+            <div className="flex justify-center py-16"><div className="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin" /></div>
           ) : historyList.length === 0 ? (
-            <p className="text-slate-400 text-sm font-bold text-center py-8">생성 이력이 없습니다.</p>
+            <div className="bg-white rounded-[2rem] p-16 text-center shadow-lg border border-slate-100">
+              <p className="text-5xl mb-4">📭</p>
+              <p className="font-black text-slate-500 text-lg">생성된 이력이 없습니다</p>
+              <p className="text-slate-400 font-bold text-sm mt-2">문제를 생성하면 자동으로 이곳에 기록돼요</p>
+            </div>
           ) : (
-            historyList.map(item => (
-              <div key={item.id} className="flex items-center justify-between bg-white border border-slate-200 rounded-2xl p-4">
-                <div>
-                  <p className="text-sm font-black text-slate-800">{item.title || '(제목 없음)'}</p>
-                  <p className="text-xs text-slate-400 mt-1">
-                    {item.grade} · {item.difficulty} · {(item.question_types ?? []).map(t => TYPE_INFO[t]?.label ?? t).join(', ')}
-                  </p>
-                  <p className="text-xs text-slate-300 mt-0.5">{new Date(item.created_at).toLocaleString('ko-KR')}</p>
-                </div>
-                <div className="flex gap-2 flex-shrink-0">
-                  <button
-                    onClick={async () => {
-                      const { data } = await supabase.storage.from('pdf-history').createSignedUrl(item.question_pdf_path, 60);
-                      if (data?.signedUrl) window.open(data.signedUrl, '_blank');
-                    }}
-                    className="px-3 py-2 bg-indigo-50 text-indigo-600 text-xs font-black rounded-xl hover:bg-indigo-100"
-                  >문제 PDF</button>
-                  {item.answer_pdf_path && (
-                    <button
-                      onClick={async () => {
-                        const { data } = await supabase.storage.from('pdf-history').createSignedUrl(item.answer_pdf_path!, 60);
-                        if (data?.signedUrl) window.open(data.signedUrl, '_blank');
-                      }}
-                      className="px-3 py-2 bg-slate-100 text-slate-600 text-xs font-black rounded-xl hover:bg-slate-200"
-                    >정답 PDF</button>
-                  )}
-                </div>
+            <div className="bg-white rounded-[2rem] shadow-lg border border-slate-100 overflow-hidden">
+              <div className="grid grid-cols-[130px_1fr_90px_64px_64px_64px] gap-2 px-4 py-3 bg-slate-50 border-b border-slate-100 text-xs font-black text-slate-500">
+                {['날짜', '문법 개념', '학습 수준', '난이도', '문제', '해설'].map((h, i) => (
+                  <span key={i} className={i >= 4 ? 'text-center' : ''}>{h}</span>
+                ))}
               </div>
-            ))
+              {historyList.map((item, i) => {
+                const conceptNames = item.category_ids.map(id => leafById.get(id)?.name).filter((n): n is string => !!n);
+                const gradeName = bootstrap?.gradeProfiles.find(g => g.code === item.grade)?.name ?? item.grade ?? '-';
+                const diffName = bootstrap?.difficultyProfiles.find(d => d.code === item.difficulty)?.name ?? item.difficulty ?? '-';
+                return (
+                  <div key={item.id}
+                    className={`grid grid-cols-[130px_1fr_90px_64px_64px_64px] gap-2 px-4 py-3 items-center border-b border-slate-100 last:border-0 hover:bg-indigo-50/40 transition-colors ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}`}>
+                    <span className="text-xs font-bold text-slate-600 whitespace-nowrap">
+                      {new Date(item.created_at).toLocaleString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                    <div className="flex items-center gap-1 flex-wrap min-w-0">
+                      <span className="text-xs font-bold text-slate-700 truncate">{conceptNames[0] ?? '-'}</span>
+                      {conceptNames.length > 1 && (
+                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded border bg-gray-50 text-gray-500 border-gray-200 cursor-default flex-shrink-0">
+                          외 {conceptNames.length - 1}개
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-xs font-bold text-slate-600">{gradeName}</span>
+                    <span className="text-xs font-black px-2 py-1 rounded-full text-center bg-slate-100 text-slate-600">{diffName}</span>
+                    <div className="flex justify-center">
+                      {item.question_pdf_path ? (
+                        <button
+                          onClick={async () => {
+                            const { data } = await supabase.storage.from('pdf-history').createSignedUrl(item.question_pdf_path, 60);
+                            if (data?.signedUrl) window.open(data.signedUrl, '_blank');
+                          }}
+                          className="px-2 py-1 bg-indigo-100 hover:bg-indigo-200 text-indigo-700 rounded-lg text-xs font-black transition-all w-full text-center">⬇️ 문제</button>
+                      ) : <span className="text-xs text-slate-300 text-center w-full">-</span>}
+                    </div>
+                    <div className="flex justify-center">
+                      {item.answer_pdf_path ? (
+                        <button
+                          onClick={async () => {
+                            const { data } = await supabase.storage.from('pdf-history').createSignedUrl(item.answer_pdf_path!, 60);
+                            if (data?.signedUrl) window.open(data.signedUrl, '_blank');
+                          }}
+                          className="px-2 py-1 bg-violet-100 hover:bg-violet-200 text-violet-700 rounded-lg text-xs font-black transition-all w-full text-center">⬇️ 해설</button>
+                      ) : <span className="text-xs text-slate-300 text-center w-full">-</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       ) : resultQuestions.length > 0 || resultError ? (
@@ -955,6 +1032,29 @@ export default function GrammarQuestionsPage() {
 
           {resultQuestions.length > 0 && (
             <>
+              <div className={`rounded-xl px-4 py-3 text-sm font-bold flex items-center gap-2 flex-wrap
+                ${saveStatus === 'done' ? 'bg-green-50 text-green-700' :
+                  saveStatus === 'saving' ? 'bg-blue-50 text-blue-700' :
+                  saveStatus === 'error' ? 'bg-red-50 text-red-600' : 'hidden'}`}>
+                {saveStatus === 'done' && '✅ 이력에 자동 저장되었습니다.'}
+                {saveStatus === 'saving' && '💾 저장 중... (문제가 많으면 시간이 걸릴 수 있어요. 창을 닫지 말아주세요)'}
+                {saveStatus === 'error' && (
+                  <>
+                    <span>❌ 저장 실패: {saveErrorMsg} — 위 문제는 그대로 남아있습니다 (CON 재차감 없음).</span>
+                    <button
+                      onClick={() => {
+                        if (!currentJobId) return;
+                        setSaveStatus('saving');
+                        autoSaveGrammarHistory(resultQuestions, currentJobId, [...selectedLeafIds], grade, difficulty, [...selectedTypes]);
+                      }}
+                      className="px-3 py-1 text-xs font-black bg-red-600 hover:bg-red-700 text-white rounded-lg transition-all"
+                    >
+                      🔄 다시 저장
+                    </button>
+                  </>
+                )}
+              </div>
+
               <div className="flex flex-wrap gap-2 items-center bg-white border border-slate-200 rounded-2xl p-4">
                 <input value={pdfTitle} onChange={e => setPdfTitle(e.target.value)} placeholder="제목 (선택)"
                   className="flex-1 min-w-[160px] px-3 py-2 border border-slate-200 rounded-xl text-sm" />
@@ -965,10 +1065,6 @@ export default function GrammarQuestionsPage() {
                 <button onClick={() => handleDownloadPdf('answer')} disabled={!!pdfLoading}
                   className="px-4 py-2 bg-slate-100 text-slate-700 text-sm font-black rounded-xl hover:bg-slate-200 disabled:opacity-50">
                   {pdfLoading === '답안' ? '생성 중...' : '정답 PDF'}
-                </button>
-                <button onClick={handleSaveHistory} disabled={saving}
-                  className="px-4 py-2 bg-emerald-600 text-white text-sm font-black rounded-xl hover:bg-emerald-500 disabled:opacity-50">
-                  {saving ? '저장 중...' : '이력에 저장'}
                 </button>
                 <button onClick={resetWizard} className="px-4 py-2 bg-slate-100 text-slate-500 text-sm font-black rounded-xl hover:bg-slate-200">
                   새로 생성
@@ -1612,7 +1708,7 @@ export default function GrammarQuestionsPage() {
                 </div>
               )}
 
-              {generating && <ProgressBar percent={progressPercent} label="문제 생성 중..." />}
+              {generating && <ProgressBar percent={progressPercent} label="문제 생성 중..." spinning />}
             </div>
           )}
 
